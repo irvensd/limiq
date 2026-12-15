@@ -66,9 +66,12 @@ struct StepItem: Codable, Identifiable, Equatable {
     var title: String
     var area: LifeArea?
     var notes = ""
+    var resources = ""
     var parked = false
     var statusRaw = ProjectStatus.active.rawValue
     var roleRaw = WorkRole.ongoing.rawValue
+    /// New projects follow their area. Existing projects keep the designation already stored.
+    var inheritsRole = false
     var milestones: [StepItem] = []
     var status: ProjectStatus {
         get {
@@ -84,12 +87,14 @@ struct StepItem: Codable, Identifiable, Equatable {
         get { WorkRole(rawValue: roleRaw) ?? .ongoing }
         set { roleRaw = newValue.rawValue }
     }
+    var effectiveRole: WorkRole { inheritsRole ? (area?.role ?? role) : role }
     var sample = false
     @Relationship(deleteRule: .nullify, inverse: \TaskItem.project) var tasks: [TaskItem] = []
 
     init(_ title: String, area: LifeArea? = nil) {
         self.title = title
         self.area = area
+        inheritsRole = true
     }
 }
 
@@ -145,7 +150,7 @@ struct StepItem: Codable, Identifiable, Equatable {
     var active: Bool { area?.archived != true && (project?.status.schedulesWork ?? true) }
     var waiting: Bool { shelved || !delegatedTo.trimmed.isEmpty }
     var open: Bool { active && completed == nil && !waiting }
-    var classification: WorkRole { project?.role ?? area?.role ?? .ongoing }
+    var classification: WorkRole { project?.effectiveRole ?? area?.role ?? .ongoing }
 }
 
 @Model final class ScheduleBlock {

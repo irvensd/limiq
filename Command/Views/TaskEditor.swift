@@ -81,7 +81,8 @@ struct TaskEditor: View {
                     ForEach(data.areas.filter { !$0.archived || $0 == area }) { item in
                         Label(item.name, systemImage: item.symbol).tag(Optional(item))
                     }
-                }.onChange(of: area) {
+                }.onChange(of: area?.id) { previous, next in
+                    guard let previous, previous != next else { return }
                     project = nil
                     goal = nil
                 }
@@ -97,7 +98,7 @@ struct TaskEditor: View {
                         ForEach(goals) { Text($0.title).tag(Optional($0)) }
                     }
                 }
-                LabeledContent("Classification", value: (project?.role ?? area?.role)?.name ?? "Set by its area or project")
+                LabeledContent("Classification", value: classification)
                 ChecklistEditor(title: "Subtask", items: $steps, draft: $draft)
             }
             if let task {
@@ -110,6 +111,13 @@ struct TaskEditor: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { EditActions(disabled: title.trimmed.isEmpty, save: save) }
         .onAppear { typing = task == nil && title.isEmpty }
+    }
+
+    private var classification: String {
+        if let project {
+            return project.inheritsRole ? "\(project.effectiveRole.name) · area" : project.effectiveRole.name
+        }
+        return area?.role.name ?? "Set by its area or project"
     }
 
     private func save() {
@@ -142,16 +150,24 @@ struct CaptureView: View {
     var body: some View {
         let archived = data.inbox.filter(\.archived)
         List {
-            Picker("Capture type", selection: $kind) {
-                ForEach(CaptureKind.allCases, id: \.self) { Text($0.name) }
-            }.pickerStyle(.segmented)
-            HStack(alignment: .bottom) {
+            Section {
                 TextField(prompt, text: $text, axis: .vertical)
-                    .lineLimit(1...6).focused($focused).padding(.vertical, 8)
+                    .lineLimit(1...6).focused($focused)
                     .accessibilityIdentifier("captureText")
-                Button("Capture", systemImage: "arrow.up.circle.fill", action: capture)
-                    .labelStyle(.iconOnly).font(.title).buttonStyle(.borderless).disabled(text.trimmed.isEmpty)
-                    .accessibilityIdentifier("captureSend")
+                    .accessibilityHint("Type or dictate. Nothing else is required.")
+                HStack {
+                    Menu(kind.name) {
+                        ForEach(CaptureKind.allCases, id: \.self) { item in
+                            Button(item.name) { kind = item }
+                        }
+                    }
+                    Spacer()
+                    Button("Capture", systemImage: "arrow.up.circle.fill", action: capture)
+                        .labelStyle(.titleAndIcon).buttonStyle(.borderless).disabled(text.trimmed.isEmpty)
+                        .accessibilityIdentifier("captureSend")
+                }
+            } footer: {
+                Text("Save now. Area, project, and deadline can be chosen when you organize the inbox.")
             }
             Section {
                 if data.openInbox.isEmpty {

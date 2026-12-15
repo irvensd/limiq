@@ -1,6 +1,303 @@
 import SwiftUI
 
-struct AreasView: View {
+struct ProjectsHome: View {
+    @Environment(\.records) private var data
+    @Environment(Workspace.self) private var workspace
+    @State private var search = ""
+    @State private var lane: ProjectLane?
+
+    var body: some View {
+        let visible = ProjectLane.allCases.filter { lane == nil || lane == $0 }
+        List {
+            if data.projects.isEmpty {
+                ContentUnavailableView("No projects", systemImage: "folder",
+                                       description: Text("A project holds the tasks, milestones, and notes for one outcome."))
+            }
+            ForEach(visible, id: \.self) { item in
+                let rows = data.projects
+                    .filter { ProjectBoard.included($0, tasks: data.tasks, lane: item, query: search) }
+                    .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+                if !rows.isEmpty {
+                    Section(item.name) {
+                        ForEach(rows) { project in
+                            NavigationLink { ProjectDetailView(project: project) } label: {
+                                ProjectCard(project: project)
+                            }
+                            .accessibilityIdentifier("openProject \(project.title)")
+                        }
+                    }
+                }
+            }
+            if lane != nil && !data.projects.contains(where: { ProjectBoard.included($0, tasks: data.tasks, lane: lane, query: search) }) {
+                ContentUnavailableView("Nothing in \(lane?.name ?? "this view")", systemImage: "line.3.horizontal.decrease.circle")
+            }
+            Section {
+                NavigationLink { TaskLibrary() } label: { Label("All tasks", systemImage: "checklist") }
+                NavigationLink { GoalLibrary() } label: { Label("Goals", systemImage: "scope") }
+                NavigationLink { RoutineList() } label: { Label("Routines", systemImage: "repeat") }
+            }
+        }
+        .commandScreen()
+        .navigationTitle("Projects")
+        .searchable(text: $search, prompt: "Projects")
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Menu {
+                    Button("All projects") { lane = nil }.accessibilityIdentifier("filterAll")
+                    Button("Strategic") { lane = .strategic }.accessibilityIdentifier("filterStrategic")
+                    Button("Active") { lane = .active }.accessibilityIdentifier("filterActive")
+                    Button("Paused") { lane = .paused }.accessibilityIdentifier("filterPaused")
+                    Button("Someday") { lane = .someday }.accessibilityIdentifier("filterSomeday")
+                    Button("Completed") { lane = .completed }.accessibilityIdentifier("filterCompleted")
+                } label: {
+                    Label("Filter", systemImage: "line.3.horizontal.decrease.circle")
+                }
+                .accessibilityIdentifier("projectFilter")
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button("New project", systemImage: "plus") { workspace.editor = .project() }
+                    .accessibilityIdentifier("newProject")
+            }
+        }
+    }
+}
+
+struct ProjectCard: View {
+    @Environment(\.records) private var data
+    let project: Project
+    var body: some View {
+        let tasks = data.tasks.filter { $0.project?.id == project.id }
+        let measure = ProjectBoard.measure(tasks: tasks, milestones: project.milestones)
+        let next = ProjectBoard.nextAction(tasks, now: data.now)
+        HStack(alignment: .top, spacing: 12) {
+            if let area = project.area {
+                AreaIcon(area: area)
+            } else {
+                Image(systemName: "folder")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 38, height: 38)
+                    .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 11))
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(project.title).fontWeight(.medium)
+                    .foregroundStyle(project.status == .active ? Color.primary : Color.secondary)
+                Label(project.status == .active ? (project.area?.name ?? "Unassigned") : project.status.name,
+                      systemImage: statusSymbol(project))
+                    .font(.caption).foregroundStyle(.secondary)
+                if measure.taskCount > 0 {
+                    Text("\(measure.doneTasks) of \(measure.taskCount) tasks").font(.caption).foregroundStyle(.secondary)
+                    ProgressView(value: measure.taskProgress ?? 0).tint(project.area?.tint ?? .command)
+                }
+                if measure.milestoneCount > 0 {
+                    Text("\(measure.doneMilestones) of \(measure.milestoneCount) milestones").font(.caption).foregroundStyle(.secondary)
+                }
+                if let next {
+                    Text("Next · \(next.title)").font(.caption)
+                } else if measure.taskCount == 0 {
+                    Text("No tasks yet").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func statusSymbol(_ project: Project) -> String {
+        switch project.status {
+        case .active: project.area?.symbol ?? "folder"
+        case .paused: "pause.circle"
+        case .parked: "parkingsign"
+        case .completed: "checkmark.circle"
+        }
+    }
+}
+
+struct ProjectDetailView: View {
+    @Environment(\.records) private var data
+    @Environment(Workspace.self) private var workspace
+    @Bindable var project: Project
+    @State private var pane = 0
+    @State private var notes = ""
+    @State private var resources = ""
+    @State private var loaded = false
+    @State private var milestoneDraft = ""
+
+    var body: some View {
+        let tasks = data.tasks.filter { $0.project?.id == project.id }.sorted { $0.created < $1.created }
+        let open = Ranking.ordered(tasks, now: data.now)
+        let done = tasks.filter { $0.completed != nil }.sorted { ($0.completed ?? .distantPast) > ($1.completed ?? .distantPast) }
+        let measure = ProjectBoard.measure(tasks: tasks, milestones: project.milestones)
+        let next = open.first
+        let focus = ProjectBoard.focusMinutes(taskIDs: Set(tasks.map(\.id)), sessions: data.sessions, now: data.now)
+        let goals = data.goals.filter { goal in tasks.contains { $0.goal?.id == goal.id } }
+        List {
+            Section {
+                if !project.notes.isEmpty {
+                    Text(project.notes).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
+                }
+                LabeledContent("Status", value: project.status.name)
+                LabeledContent("Area", value: project.area?.name ?? "Unassigned")
+                LabeledContent("Classification", value: project.inheritsRole ? "\(project.effectiveRole.name) · area" : project.effectiveRole.name)
+                if let next {
+                    LabeledContent("Next", value: next.title)
+                } else {
+                    Text("No open task.").foregroundStyle(.secondary)
+                }
+                if measure.taskCount > 0 {
+                    Text("\(measure.doneTasks) of \(measure.taskCount) tasks")
+                        .accessibilityIdentifier("projectTaskProgress")
+                    ProgressView(value: measure.taskProgress ?? 0).tint(project.area?.tint ?? .command)
+                } else {
+                    Text("No tasks yet.").foregroundStyle(.secondary)
+                }
+                if measure.milestoneCount > 0 {
+                    LabeledContent("Milestones", value: "\(measure.doneMilestones) of \(measure.milestoneCount) milestones")
+                    ProgressView(value: measure.milestoneProgress ?? 0).tint(project.area?.tint ?? .command)
+                }
+                if focus > 0 {
+                    LabeledContent("Recorded focus", value: Metrics.duration(focus))
+                }
+                if !goals.isEmpty {
+                    ForEach(goals) { GoalRow(goal: $0) }
+                }
+                Button("Start focus", systemImage: "play.fill") {
+                    workspace.editor = .focus(next)
+                }
+                .accessibilityIdentifier("startProjectFocus")
+            }
+            Picker("Project", selection: $pane) {
+                Text("Tasks").tag(0)
+                Text("Milestones").tag(1)
+                Text("Notes").tag(2)
+            }
+            .pickerStyle(.segmented)
+            .listRowSeparator(.hidden)
+            if pane == 0 {
+                Section {
+                    if open.isEmpty { EmptyNote(title: "No open tasks yet. Add the first one for this project.", symbol: "checklist") }
+                    ForEach(open) { TaskRow(task: $0, showArea: false) }
+                    Button("Add task", systemImage: "plus") {
+                        workspace.editor = .task(area: project.area, project: project)
+                    }
+                }
+                if !done.isEmpty {
+                    Section("Completed") {
+                        ForEach(done) { TaskRow(task: $0, showArea: false) }
+                    }
+                }
+            } else if pane == 1 {
+                Section {
+                    if project.milestones.isEmpty {
+                        Text("No milestones yet.").foregroundStyle(.secondary)
+                    }
+                    ForEach(Array(project.milestones.enumerated()), id: \.element.id) { index, step in
+                        Button {
+                            var steps = project.milestones
+                            steps[index].done.toggle()
+                            project.milestones = steps
+                            workspace.save()
+                        } label: {
+                            Label(step.title, systemImage: step.done ? "checkmark.circle.fill" : "circle")
+                        }
+                    }
+                    TextField("New milestone", text: $milestoneDraft)
+                    Button("Add milestone") {
+                        let title = milestoneDraft.trimmed
+                        guard !title.isEmpty else { return }
+                        project.milestones.append(StepItem(title: title))
+                        milestoneDraft = ""
+                        workspace.save()
+                    }
+                    .disabled(milestoneDraft.trimmed.isEmpty)
+                } footer: {
+                    Text("Milestones describe the project. They do not change task completion.")
+                }
+            } else {
+                Section("Notes") {
+                    TextField("What this project is for", text: $notes, axis: .vertical).lineLimit(3...10)
+                }
+                Section("Resources") {
+                    TextField("Links, references, materials", text: $resources, axis: .vertical).lineLimit(2...8)
+                }
+            }
+        }
+        .commandScreen()
+        .navigationTitle(project.title)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) { projectMenu }
+            ToolbarItem(placement: .primaryAction) {
+                Button("Add task", systemImage: "plus") {
+                    workspace.editor = .task(area: project.area, project: project)
+                }
+                .accessibilityIdentifier("addProjectTask")
+            }
+        }
+        .onAppear {
+            guard !loaded else { return }
+            notes = project.notes
+            resources = project.resources
+            loaded = true
+        }
+        .onDisappear {
+            guard loaded else { return }
+            let changed = project.notes != notes || project.resources != resources
+            project.notes = notes
+            project.resources = resources
+            if changed { workspace.save() }
+        }
+    }
+
+    private var projectMenu: some View {
+        Menu {
+            Button("Edit project", systemImage: "pencil") { workspace.editor = .project(project) }
+                .accessibilityIdentifier("editProject")
+            if project.status != .active {
+                Button("Make active", systemImage: "play.circle") { project.status = .active; workspace.save() }
+            }
+            if project.status != .paused {
+                Button("Pause", systemImage: "pause.circle") { project.status = .paused; workspace.save() }
+                    .accessibilityIdentifier("pauseProject")
+            }
+            if project.status != .parked {
+                Button("Park", systemImage: "parkingsign.circle") { project.status = .parked; workspace.save() }
+                    .accessibilityIdentifier("parkProject")
+            }
+            if project.status != .completed {
+                Button("Complete project", systemImage: "checkmark.circle") { project.status = .completed; workspace.save() }
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .accessibilityIdentifier("projectMenu")
+        .accessibilityLabel("Project actions")
+    }
+}
+
+struct GoalLibrary: View {
+    @Environment(\.records) private var data
+    @Environment(Workspace.self) private var workspace
+    var body: some View {
+        List {
+            if data.activeGoals.isEmpty {
+                ContentUnavailableView("No goals", systemImage: "scope",
+                                       description: Text("A goal tracks a number you choose. It stays separate from routine checklists."))
+            }
+            ForEach(data.activeGoals) { GoalRow(goal: $0) }
+        }
+        .navigationTitle("Goals")
+        .commandScreen()
+        .toolbar {
+            Menu("New goal", systemImage: "plus") {
+                ForEach(data.activeAreas) { area in
+                    Button(area.name) { workspace.editor = .goal(area: area) }
+                }
+            }
+            .disabled(data.activeAreas.isEmpty)
+        }
+    }
+}
+
+struct LifeAreasView: View {
     @Environment(\.records) private var data
     @Environment(Workspace.self) private var workspace
     @State private var showArchived = false
@@ -97,7 +394,7 @@ struct AreasView: View {
             }
         }
         .commandScreen()
-        .navigationTitle("Areas")
+        .navigationTitle("Life areas")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) { EditButton() }
             ToolbarItem(placement: .primaryAction) {
@@ -199,24 +496,11 @@ struct AreaDetail: View {
 
 struct ProjectRow: View {
     let project: Project
-    @Environment(Workspace.self) private var workspace
     var body: some View {
-        Button { workspace.editor = .project(project) } label: {
-            HStack {
-                Image(systemName: "folder.fill").foregroundStyle(project.area?.tint ?? .command)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(project.title).fontWeight(.medium)
-                    if project.status != .active {
-                        Text("\(project.status.name) · \(project.area?.name ?? "Unassigned")").font(.caption).foregroundStyle(.secondary)
-                    } else {
-                        Text("\(project.milestones.filter(\.done).count)/\(project.milestones.count) milestones · \(project.tasks.filter(\.open).count) open tasks")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Spacer()
-                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
-            }.padding(.vertical, 5).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        NavigationLink { ProjectDetailView(project: project) } label: {
+            ProjectCard(project: project)
+        }
+        .accessibilityIdentifier("openProject \(project.title)")
     }
 }
 

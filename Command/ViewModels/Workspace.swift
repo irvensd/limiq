@@ -101,7 +101,7 @@ struct WeeklyReport {
     let focus: Int
     let neglected: [LifeArea]
     let counts: [Int]
-    let allocation: [(name: String, minutes: Int)]
+    let allocation: [(name: String, minutes: Int, color: Int)]
     let planned: Int
     let actual: Int
     let estimatedDone: Int
@@ -112,7 +112,10 @@ struct WeeklyReport {
     init(_ data: Records, week: DateInterval) {
         let done = data.tasks.filter { week.includes($0.completed) }
         completed = done.sorted { $0.completed! > $1.completed! }
-        unfinished = data.deadlines.filter { week.includes($0.due) }
+        let late = data.deadlines.filter { $0.due! < min(data.now, week.end) }
+        overdue = late
+        let lateIDs = Set(late.map(\.id))
+        unfinished = data.deadlines.filter { week.includes($0.due) && !lateIDs.contains($0.id) }
         focus = Metrics.focusSeconds(data.sessions, in: week, now: data.now) / 60
         neglected = data.activeAreas.filter { area in
             let hasWork = data.tasks.contains { $0.area == area && $0.open && ($0.due ?? .distantPast) < week.end }
@@ -129,15 +132,14 @@ struct WeeklyReport {
             let blocked = data.blocks.filter { $0.area == area }.reduce(0) { sum, block in
                 sum + Self.clipped(block.start, block.end, to: week)
             }
-            return (area.name, blocked)
-        }.filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }
+            return (name: area.name, minutes: blocked, color: area.colorIndex)
+        }.filter { $0.minutes > 0 }.sorted { $0.minutes > $1.minutes }
         let due = data.tasks.filter { week.includes($0.due) }
         scheduled = data.blocks.reduce(0) { $0 + Self.clipped($1.start, $1.end, to: week) }
         planned = due.reduce(0) { $0 + $1.minutes }
         actual = focus
         estimatedDone = done.reduce(0) { $0 + $1.minutes }
         neglectedGoals = Strategy.inactiveGoals(data.activeGoals, tasks: done, sessions: data.sessions, within: week, now: data.now)
-        overdue = data.deadlines.filter { $0.due! < min(data.now, week.end) }
     }
 
     private static func clipped(_ start: Date, _ end: Date, to week: DateInterval) -> Int {
@@ -154,7 +156,7 @@ enum Editor: Identifiable {
     case goal(Goal? = nil, area: LifeArea)
     case block(ScheduleBlock? = nil, day: Date, title: String = "", protected: Bool = false)
     case inbox(InboxItem)
-    case focus, settings, dayPlan
+    case focus(TaskItem? = nil), settings, dayPlan
     case routine(Routine? = nil, area: LifeArea? = nil)
     var id: String {
         switch self {
@@ -180,6 +182,7 @@ enum Editor: Identifiable {
     var error: String?
     var now = Date()
     var feedback = 0
+    private var converted = Set<UUID>()
 
     init(_ context: ModelContext) { self.context = context }
 
@@ -230,15 +233,22 @@ enum Editor: Identifiable {
     }
 
     func file(_ item: InboxItem, as task: TaskItem) {
+        guard claim(item) else { return }
         context.insert(task)
         context.delete(item)
-        save(close: true)
+        if !save(close: true) { converted.remove(item.id) }
     }
 
     func file(_ item: InboxItem, as project: Project) {
+        guard claim(item) else { return }
         context.insert(project)
         context.delete(item)
-        save(close: true)
+        if !save(close: true) { converted.remove(item.id) }
+    }
+
+    private func claim(_ item: InboxItem) -> Bool {
+        guard item.modelContext != nil, converted.insert(item.id).inserted else { return false }
+        return true
     }
 
     func savePlan(_ tasks: [TaskItem], on day: Date, plans: [DailyPlan]) {
@@ -284,9 +294,10 @@ enum Editor: Identifiable {
     }
 
     func fileNote(_ item: InboxItem, in area: LifeArea) {
+        guard claim(item) else { return }
         InboxRouting.appendNote(from: item, to: area)
         context.delete(item)
-        save(close: true)
+        if !save(close: true) { converted.remove(item.id) }
     }
 
     func exportData(_ data: Records) throws -> Data {
@@ -306,8 +317,57 @@ struct CommandSnapshot: Codable {
         var archived: Bool; var notes: String; var resources: String; var role: String; var pinned: Bool
     }
     struct ProjectItem: Codable {
-        var source: UUID; var title: String; var notes: String; var status: String; var role: String
-        var area: UUID?; var milestones: [StepItem]
+        var source: UUID
+        var title: String
+        var notes: String
+        var status: String
+        var role: String
+        var area: UUID?
+        var milestones: [StepItem]
+        var resources: String
+        var inheritsRole: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case source, title, notes, status, role, area, milestones, resources, inheritsRole
+        }
+
+        init(source: UUID, title: String, notes: String, status: String, role: String, area: UUID?, milestones: [StepItem], resources: String, inheritsRole: Bool) {
+            self.source = source
+            self.title = title
+            self.notes = notes
+            self.status = status
+            self.role = role
+            self.area = area
+            self.milestones = milestones
+            self.resources = resources
+            self.inheritsRole = inheritsRole
+        }
+
+        init(from decoder: Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            source = try box.decode(UUID.self, forKey: .source)
+            title = try box.decode(String.self, forKey: .title)
+            notes = try box.decodeIfPresent(String.self, forKey: .notes) ?? ""
+            status = try box.decodeIfPresent(String.self, forKey: .status) ?? ProjectStatus.active.rawValue
+            role = try box.decodeIfPresent(String.self, forKey: .role) ?? WorkRole.ongoing.rawValue
+            area = try box.decodeIfPresent(UUID.self, forKey: .area)
+            milestones = try box.decodeIfPresent([StepItem].self, forKey: .milestones) ?? []
+            resources = try box.decodeIfPresent(String.self, forKey: .resources) ?? ""
+            inheritsRole = try box.decodeIfPresent(Bool.self, forKey: .inheritsRole) ?? false
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(source, forKey: .source)
+            try box.encode(title, forKey: .title)
+            try box.encode(notes, forKey: .notes)
+            try box.encode(status, forKey: .status)
+            try box.encode(role, forKey: .role)
+            try box.encodeIfPresent(area, forKey: .area)
+            try box.encode(milestones, forKey: .milestones)
+            try box.encode(resources, forKey: .resources)
+            try box.encode(inheritsRole, forKey: .inheritsRole)
+        }
     }
     struct GoalItem: Codable {
         var source: UUID; var title: String; var current: Double; var target: Double; var unit: String
@@ -331,7 +391,7 @@ struct CommandSnapshot: Codable {
         }
         projects = data.projects.map {
             ProjectItem(source: $0.id, title: $0.title, notes: $0.notes, status: $0.status.rawValue, role: $0.role.rawValue,
-                        area: $0.area?.id, milestones: $0.milestones)
+                        area: $0.area?.id, milestones: $0.milestones, resources: $0.resources, inheritsRole: $0.inheritsRole)
         }
         goals = data.goals.map {
             GoalItem(source: $0.id, title: $0.title, current: $0.current, target: $0.target, unit: $0.unit, pinned: $0.pinned, area: $0.area?.id)
@@ -362,8 +422,10 @@ struct CommandSnapshot: Codable {
         for item in projects {
             let project = Project(item.title, area: item.area.flatMap { areasBySource[$0] })
             project.notes = item.notes
+            project.resources = item.resources
             project.status = ProjectStatus(rawValue: item.status) ?? .active
             project.role = WorkRole(rawValue: item.role) ?? .ongoing
+            project.inheritsRole = item.inheritsRole
             project.milestones = item.milestones
             context.insert(project)
             projectsBySource[item.source] = project

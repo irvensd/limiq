@@ -5,6 +5,7 @@ struct PlanView: View {
     @Environment(Workspace.self) private var workspace
     @State private var weekly = false
     @State private var picking = false
+    @State private var timeline = false
     private var selected: Date { workspace.calendar.selectedDay }
 
     var body: some View {
@@ -51,20 +52,35 @@ struct PlanView: View {
                     }
                 }.dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             }.padding(.vertical, 8).buttonStyle(.plain).listRowSeparator(.hidden)
+            Section {
+                Button(timeline ? "Hide timeline" : "Show timeline") { timeline.toggle() }
+                    .accessibilityIdentifier("timelineToggle")
+                NavigationLink("Availability") { AvailabilityEditor() }
+                    .accessibilityIdentifier("planAvailability")
+            }
             ForEach(weekly ? days : [selected.day], id: \.self) { day in
                 let events = data.agenda(day)
                 let deadlines = data.deadlines.filter { $0.due?.day == day }
                 Section {
                     let load = data.load(on: day)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("\(Metrics.duration(load.total)) available · \(Metrics.duration(load.available)) left · \(Metrics.duration(load.scheduled)) scheduled · \(Metrics.duration(load.estimated)) unscheduled")
-                            .font(.subheadline)
+                    if timeline && day == selected.day {
+                        DayTimeline(day: day, events: events, planned: data.tasks)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        CapacityStrip(load: load)
                         if load.scheduledOutside > 0 {
-                            Text("\(Metrics.duration(load.scheduledOutside)) also scheduled outside working hours.").font(.footnote).foregroundStyle(.secondary)
+                            Text("\(Metrics.duration(load.scheduledOutside)) scheduled outside availability.").font(.footnote).foregroundStyle(.secondary)
                         }
                         if load.allDay > 0 { Text("\(load.allDay) all-day event\(load.allDay == 1 ? "" : "s").").font(.footnote).foregroundStyle(.secondary) }
-                        if load.conflicts > 0 { Text("\(load.conflicts) overlapping commitment\(load.conflicts == 1 ? "" : "s").").foregroundStyle(.orange) }
-                        if load.overloaded { Text(load.reason).foregroundStyle(.orange) }
+                        if load.overloaded || load.conflicts > 0 {
+                            NavigationLink {
+                                DayCapacityView(day: day)
+                            } label: {
+                                Label(load.overloaded ? "This day is overloaded" : "Commitments overlap", systemImage: "exclamationmark.triangle")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.orange)
+                            }
+                        }
                     }.padding(.vertical, 4)
                     if events.isEmpty && deadlines.isEmpty {
                         Text("No commitments").foregroundStyle(.secondary)
@@ -77,6 +93,8 @@ struct PlanView: View {
                     }
                     if !deadlines.isEmpty {
                         Text("Deadlines").font(.subheadline.bold()).foregroundStyle(.secondary)
+                        Text("A deadline is when the work is due. A planned time is when you intend to do it.")
+                            .font(.caption).foregroundStyle(.secondary)
                         ForEach(deadlines) { TaskRow(task: $0) }
                     }
                 } header: {
@@ -143,11 +161,89 @@ struct TimelineRow: View {
             Capsule().fill(event.block?.area?.tint ?? Color.command).frame(width: 3)
             VStack(alignment: .leading, spacing: 5) {
                 Text(event.title).fontWeight(.medium).multilineTextAlignment(.leading)
-                Text(event.block?.area?.name ?? (event.block == nil ? "Apple Calendar" : "Time block"))
+                Text(event.protected ? "Protected time" : (event.block == nil ? "Calendar event" : (event.block?.area?.name ?? "Time block")))
                     .font(.footnote).foregroundStyle(.secondary)
                 if conflict { Label("Overlap", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange) }
             }
             Spacer(minLength: 0)
         }.padding(.vertical, 9).contentShape(Rectangle())
+    }
+}
+
+private struct DayTimeline: View {
+    let day: Date
+    let events: [Commitment]
+    let planned: [TaskItem]
+
+    var body: some View {
+        let windows = AvailabilityStore.current.resolved(on: day, calendar: .current).windows
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Blue is available, indigo is protected, and orange is scheduled. A teal dot is a planned task. Deadlines stay in the list and do not reserve time.")
+                .font(.footnote).foregroundStyle(.secondary)
+            ForEach(7..<22, id: \.self) { hour in
+                HStack(spacing: 8) {
+                    Text(day.at(hour), format: .dateTime.hour(.defaultDigits(amPM: .abbreviated)))
+                        .font(.caption2.monospacedDigit())
+                        .frame(width: 54, alignment: .trailing)
+                        .foregroundStyle(.secondary)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(fill(hour, windows: windows))
+                        .frame(height: 22)
+                        .overlay(alignment: .leading) {
+                            if let title = title(hour) {
+                                Text(title).font(.caption2).lineLimit(1).padding(.horizontal, 6)
+                            }
+                        }
+                        .overlay(alignment: .trailing) {
+                            if plannedHere(hour) {
+                                Circle().fill(Color.teal).frame(width: 8, height: 8).padding(.trailing, 6)
+                            }
+                        }
+                }
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityIdentifier("dayTimeline")
+    }
+
+    private func overlaps(_ event: Commitment, _ hour: Int) -> Bool {
+        guard !event.allDay, event.end > event.start else { return false }
+        return event.start < day.at(hour + 1) && day.at(hour) < event.end
+    }
+
+    private func title(_ hour: Int) -> String? {
+        events.first { overlaps($0, hour) }?.title
+    }
+
+    private func plannedHere(_ hour: Int) -> Bool {
+        planned.contains { task in
+            guard task.open, let planned = task.planned, planned.day == day.day else { return false }
+            return Calendar.current.component(.hour, from: planned) == hour
+        }
+    }
+
+    private func fill(_ hour: Int, windows: [AvailabilityWindow]) -> Color {
+        if events.contains(where: { overlaps($0, hour) && !$0.protected }) { return Color.orange.opacity(0.45) }
+        if events.contains(where: { overlaps($0, hour) && $0.protected }) { return Color.indigo.opacity(0.35) }
+        switch shade(hour, windows) {
+        case .protected: return Color.indigo.opacity(0.28)
+        case .professional, .personal, .strategic: return Color.command.opacity(0.2)
+        case nil: return Color.secondary.opacity(0.08)
+        }
+    }
+
+    private func shade(_ hour: Int, _ windows: [AvailabilityWindow]) -> AvailabilityKind? {
+        let start = hour * 60
+        let end = start + 60
+        var open: AvailabilityKind?
+        for window in windows {
+            let covers = window.end > window.start
+                ? window.start < end && start < window.end
+                : window.end != window.start && (window.start < end || start < window.end)
+            guard covers else { continue }
+            if window.kind == .protected { return .protected }
+            open = open ?? window.kind
+        }
+        return open
     }
 }

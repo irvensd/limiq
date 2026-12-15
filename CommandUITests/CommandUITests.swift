@@ -100,23 +100,90 @@ import XCTest
     }
 
     func testCreateAreaProjectAndTaskPersists() {
-        app.tabBars.buttons["Areas"].tap()
-        let career = app.staticTexts["Career"].firstMatch
-        XCTAssertTrue(career.waitForExistence(timeout: 5))
-        career.tap()
-        app.buttons["Add project"].tap()
+        app.tabBars.buttons["Projects"].tap()
+        let add = app.buttons["newProject"]
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
+        add.tap()
         let project = app.textFields["projectTitle"]
         XCTAssertTrue(project.waitForExistence(timeout: 5))
         project.tap()
         project.typeText("Client launch")
         app.buttons["save"].tap()
-        app.buttons["Add task"].tap()
+        let row = app.buttons["openProject Client launch"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        app.buttons["projectMenu"].tap()
+        app.buttons["editProject"].tap()
+        XCTAssertTrue(project.waitForExistence(timeout: 5))
+        project.tap(withNumberOfTaps: 3, numberOfTouches: 1)
+        project.typeText("Client relaunch")
+        app.buttons["save"].tap()
+        XCTAssertTrue(app.navigationBars["Client relaunch"].waitForExistence(timeout: 5))
+        app.buttons["addProjectTask"].tap()
         XCTAssertTrue(titleField.waitForExistence(timeout: 5))
         titleField.tap()
         titleField.typeText("Write the brief")
         app.buttons["save"].tap()
+        let none = app.staticTexts["projectTaskProgress"]
+        if !none.waitForExistence(timeout: 3) { app.swipeUp() }
+        XCTAssertTrue(none.waitForExistence(timeout: 5))
+        XCTAssertEqual(none.label, "0 of 1 tasks")
+        app.buttons["Complete Write the brief"].tap()
+        XCTAssertEqual(app.staticTexts["projectTaskProgress"].label, "1 of 1 tasks")
+        app.buttons["projectMenu"].tap()
+        app.buttons["pauseProject"].tap()
+        app.buttons["projectMenu"].tap()
+        app.buttons["parkProject"].tap()
+        app.navigationBars.buttons["Projects"].tap()
+        app.buttons["projectFilter"].tap()
+        app.buttons["filterSomeday"].tap()
+        XCTAssertTrue(app.staticTexts["Client relaunch"].waitForExistence(timeout: 5))
         relaunch()
-        XCTAssertTrue(app.buttons["openTask Write the brief"].waitForExistence(timeout: 8))
+        app.tabBars.buttons["Projects"].tap()
+        XCTAssertTrue(app.staticTexts["Client relaunch"].waitForExistence(timeout: 8))
+        app.buttons["projectFilter"].tap()
+        app.buttons["filterActive"].tap()
+        XCTAssertFalse(app.staticTexts["Client relaunch"].exists)
+        XCTAssertFalse(app.buttons["openTask Write the brief"].exists)
+    }
+
+    func testPlanAndReviewTabsOpen() {
+        app.tabBars.buttons["Plan"].tap()
+        XCTAssertTrue(app.buttons["timelineToggle"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Available"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Review"].tap()
+        XCTAssertTrue(app.staticTexts["What did I accomplish?"].waitForExistence(timeout: 8))
+        let detail = app.buttons["moreDetail"]
+        if !detail.waitForExistence(timeout: 2) { app.swipeUp() }
+        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        detail.tap()
+        XCTAssertTrue(app.navigationBars["More detail"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Capture"].tap()
+        XCTAssertTrue(app.textFields["captureText"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Projects"].tap()
+        XCTAssertTrue(app.buttons["newProject"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Today"].tap()
+        XCTAssertTrue(app.buttons["planMyDay"].waitForExistence(timeout: 5))
+    }
+
+    func testEditAvailabilityPersists() {
+        app.buttons["settings"].tap()
+        let availability = app.buttons["Availability"]
+        XCTAssertTrue(availability.waitForExistence(timeout: 5))
+        availability.tap()
+        let saturday = app.switches["restSaturday"]
+        XCTAssertTrue(saturday.waitForExistence(timeout: 5))
+        saturday.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        if saturday.value as? String != "1" { saturday.tap() }
+        XCTAssertEqual(saturday.value as? String, "1")
+        app.buttons["saveAvailability"].tap()
+        relaunch()
+        app.buttons["settings"].tap()
+        XCTAssertTrue(app.buttons["Availability"].waitForExistence(timeout: 8))
+        app.buttons["Availability"].tap()
+        let saved = app.switches["restSaturday"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        XCTAssertEqual(saved.value as? String, "1")
     }
 
     func testCaptureConvertsToTaskAndPersists() {

@@ -23,6 +23,7 @@ import UniformTypeIdentifiers
 }
 
 struct FocusView: View {
+    var preferred: TaskItem?
     @Environment(Workspace.self) private var workspace
     @Environment(\.records) private var data
     @Environment(\.dismiss) private var dismiss
@@ -73,6 +74,11 @@ struct FocusView: View {
         }
         .navigationTitle("Focus timer").navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("Done") { dismiss() } }
+        .onAppear {
+            guard data.running == nil, timer.selection == nil, let preferred else { return }
+            timer.selection = data.ordered.first { $0.id == preferred.id } ?? preferred
+            timer.minutes = min(180, max(5, preferred.minutes))
+        }
     }
 }
 
@@ -130,9 +136,11 @@ struct SettingsView: View {
             } footer: {
                 Text("Open time comes from your windows, rest days, protected time, and what is already scheduled.")
             }
-            Section("Areas and projects") {
-                Text("Create, classify, pin, and reorder areas in the Areas tab. Project status and classification are edited with each project.")
-                    .foregroundStyle(.secondary)
+            Section {
+                NavigationLink("Life areas") { LifeAreasView() }
+                    .accessibilityIdentifier("lifeAreas")
+            } footer: {
+                Text("Areas organize projects. Open a project to change its status, tasks, and notes.")
             }
             Section {
                 CalendarControl()
@@ -249,8 +257,14 @@ private struct ExportFile: Identifiable {
     let url: URL
 }
 
+private final class AvailabilityBox {
+    var plan: AvailabilityPlan
+    init(_ plan: AvailabilityPlan) { self.plan = plan }
+}
+
 struct AvailabilityEditor: View {
     @State private var plan = AvailabilityStore.current
+    @State private var box = AvailabilityBox(AvailabilityStore.current)
     @State private var overrideDay = Date.now.day
     private let names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
     var body: some View {
@@ -258,8 +272,11 @@ struct AvailabilityEditor: View {
             Section("Rest days") {
                 ForEach(0..<7, id: \.self) { bit in
                     Toggle(names[bit], isOn: Binding(get: { plan.restDays & (1 << bit) != 0 }, set: { on in
-                        if on { plan.restDays |= 1 << bit } else { plan.restDays &= ~(1 << bit) }
+                        var updated = plan
+                        if on { updated.restDays |= 1 << bit } else { updated.restDays &= ~(1 << bit) }
+                        plan = updated
                     }))
+                    .accessibilityIdentifier("rest\(names[bit])")
                 }
             }
             Section {
@@ -299,7 +316,8 @@ struct AvailabilityEditor: View {
         }
         .navigationTitle("Availability")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { Button("Save") { AvailabilityStore.save(plan) } }
+        .onChange(of: plan) { box.plan = plan }
+        .toolbar { Button("Save") { AvailabilityStore.save(box.plan) }.accessibilityIdentifier("saveAvailability") }
     }
 
     private static func clock(_ minutes: Int) -> String {
@@ -370,7 +388,7 @@ struct OnboardingView: View {
                 }.disabled(custom.trimmed.isEmpty)
             }
         } header: { Text("Step 1 of 4") } footer: {
-            Text("Choose the parts of life you want on the Areas tab. You can change them later.")
+            Text("Choose the parts of life you want to organize. You can change them later in Settings.")
         }
     }
 

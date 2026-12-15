@@ -98,7 +98,10 @@ final class PlanningTests: XCTestCase {
         XCTAssertEqual(data.alerts.map(\.id), [upcoming.id.uuidString])
         let report = WeeklyReport(data, week: date.week)
         XCTAssertEqual(report.counts.reduce(0, +), 1)
-        XCTAssertEqual(report.unfinished.count, 2)
+        XCTAssertEqual(report.unfinished.map(\.id), [upcoming.id])
+        XCTAssertEqual(report.overdue.map(\.id), [overdue.id])
+        XCTAssertEqual(Set(report.unfinished.map(\.id)).intersection(report.overdue.map(\.id)).count, 0)
+        XCTAssertEqual(brief.total, data.committed(on: date).count)
         XCTAssertEqual(report.neglected.map(\.id), [area.id])
         done.area = area
         XCTAssertTrue(WeeklyReport(data, week: date.week).neglected.isEmpty)
@@ -438,6 +441,103 @@ final class PlanningTests: XCTestCase {
         XCTAssertEqual(tasks.first?.project?.title, "Launch")
         XCTAssertEqual(tasks.first?.goal?.title, "Ship")
         XCTAssertEqual(try store.mainContext.fetchCount(FetchDescriptor<ScheduleBlock>()), 1)
+        XCTAssertEqual(tasks.first?.project?.inheritsRole, true)
+        XCTAssertEqual(tasks.first?.classification, .ongoing)
+    }
+
+    func testProjectProgressNextActionClassificationAndFocus() {
+        let area = LifeArea("Career", "briefcase", 1, position: 0)
+        area.role = .strategic
+        let project = Project("Launch", area: area)
+        XCTAssertTrue(project.inheritsRole)
+        XCTAssertEqual(project.effectiveRole, .strategic)
+        XCTAssertEqual(ProjectBoard.lane(project), .strategic)
+        XCTAssertTrue(ProjectBoard.recommends(project))
+        let write = TaskItem("Write", area: area)
+        write.project = project
+        write.created = now
+        let polish = TaskItem("Polish", area: area)
+        polish.project = project
+        polish.priority = .low
+        polish.created = now.addingTimeInterval(30)
+        XCTAssertEqual(write.project?.id, project.id)
+        XCTAssertEqual(write.classification, .strategic)
+        let measure = ProjectBoard.measure(tasks: [write, polish], milestones: [
+            StepItem(title: "Draft", done: true), StepItem(title: "Ship")
+        ])
+        XCTAssertEqual(measure.doneTasks, 0)
+        XCTAssertEqual(measure.taskCount, 2)
+        XCTAssertEqual(measure.taskProgress, 0)
+        XCTAssertEqual(measure.doneMilestones, 1)
+        XCTAssertEqual(measure.milestoneProgress, 0.5)
+        XCTAssertEqual(ProjectBoard.nextAction([write, polish], now: now)?.id, write.id)
+        let empty = ProjectBoard.measure(tasks: [], milestones: [])
+        XCTAssertNil(empty.taskProgress)
+        XCTAssertNil(empty.milestoneProgress)
+        write.completed = now
+        let done = ProjectBoard.measure(tasks: [write, polish], milestones: project.milestones)
+        XCTAssertEqual(done.doneTasks, 1)
+        XCTAssertEqual(done.taskProgress, 0.5)
+        project.inheritsRole = false
+        project.role = .hobby
+        XCTAssertEqual(write.classification, .hobby)
+        XCTAssertEqual(ProjectBoard.lane(project), .active)
+        XCTAssertTrue(ProjectBoard.included(project, lane: .active, query: "launch"))
+        XCTAssertTrue(ProjectBoard.included(project, lane: nil, query: area.name))
+        XCTAssertFalse(ProjectBoard.included(project, lane: .paused, query: ""))
+        project.status = .paused
+        XCTAssertEqual(ProjectBoard.lane(project), .paused)
+        XCTAssertFalse(ProjectBoard.recommends(project))
+        XCTAssertTrue(Ranking.ordered([polish], now: now).isEmpty)
+        project.status = .parked
+        XCTAssertEqual(ProjectBoard.lane(project), .someday)
+        XCTAssertFalse(ProjectBoard.recommends(project))
+        XCTAssertTrue(Ranking.ordered([polish], now: now).isEmpty)
+        project.status = .completed
+        XCTAssertEqual(ProjectBoard.lane(project), .completed)
+        project.status = .active
+        project.inheritsRole = true
+        area.archived = true
+        XCTAssertFalse(ProjectBoard.recommends(project))
+        let legacy = Project("Legacy", area: area)
+        legacy.inheritsRole = false
+        legacy.role = .ongoing
+        let kept = TaskItem("Keep", area: area)
+        kept.project = legacy
+        XCTAssertEqual(kept.classification, .ongoing)
+        legacy.inheritsRole = true
+        XCTAssertEqual(kept.classification, .strategic)
+        let session = FocusSession(start: now.addingTimeInterval(-600), end: now, subject: "Write", area: area)
+        session.taskID = write.id
+        let other = FocusSession(start: now.addingTimeInterval(-600), end: now, subject: "Elsewhere")
+        XCTAssertEqual(ProjectBoard.focusMinutes(taskIDs: [write.id], sessions: [session, other], now: now), 10)
+        XCTAssertEqual(ProjectBoard.focusMinutes(taskIDs: [write.id], sessions: [other], now: now), 0)
+    }
+
+    @MainActor func testInboxConversionDoesNotInsertASecondTask() throws {
+        let schema = Schema([InboxItem.self, TaskItem.self, Project.self, LifeArea.self])
+        let store = try ModelContainer(for: schema, configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+        let context = store.mainContext
+        let item = InboxItem("Call the printer")
+        context.insert(item)
+        let workspace = Workspace(context)
+        workspace.file(item, as: InboxRouting.task(from: item, area: nil, due: nil, notify: false))
+        workspace.file(item, as: InboxRouting.task(from: item, area: nil, due: nil, notify: false))
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<TaskItem>()), 1)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<InboxItem>()), 0)
+        XCTAssertEqual(try context.fetch(FetchDescriptor<TaskItem>()).first?.title, "Call the printer")
+    }
+
+    func testLegacyProjectImportKeepsExplicitRole() throws {
+        let json = """
+        {"areas":[],"projects":[{"source":"11111111-1111-1111-1111-111111111111","title":"Old","notes":"","status":"active","role":"strategic","milestones":[]}],"goals":[],"tasks":[],"blocks":[]}
+        """
+        let decoded = try JSONDecoder().decode(CommandSnapshot.self, from: Data(json.utf8))
+        let project = try XCTUnwrap(decoded.projects.first)
+        XCTAssertFalse(project.inheritsRole)
+        XCTAssertEqual(project.resources, "")
+        XCTAssertEqual(project.role, "strategic")
+        XCTAssertEqual(project.title, "Old")
     }
 
     private static var utc: Calendar {

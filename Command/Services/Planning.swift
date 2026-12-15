@@ -430,6 +430,66 @@ enum Strategy {
     }
 }
 
+enum ProjectLane: String, CaseIterable, Hashable {
+    case strategic, active, paused, someday, completed
+    var name: String { ["Strategic", "Active", "Paused", "Someday", "Completed"][Self.allCases.firstIndex(of: self) ?? 0] }
+}
+
+struct ProjectMeasure: Equatable {
+    var doneTasks: Int
+    var taskCount: Int
+    var doneMilestones: Int
+    var milestoneCount: Int
+    var taskProgress: Double? { taskCount > 0 ? Metrics.fraction(Double(doneTasks), Double(taskCount)) : nil }
+    var milestoneProgress: Double? { milestoneCount > 0 ? Metrics.fraction(Double(doneMilestones), Double(milestoneCount)) : nil }
+}
+
+enum ProjectBoard {
+    static func lane(_ project: Project) -> ProjectLane {
+        switch project.status {
+        case .paused: return .paused
+        case .parked: return .someday
+        case .completed: return .completed
+        case .active: return project.effectiveRole == .strategic ? .strategic : .active
+        }
+    }
+
+    static func measure(tasks: [TaskItem], milestones: [StepItem]) -> ProjectMeasure {
+        ProjectMeasure(
+            doneTasks: tasks.filter { $0.completed != nil }.count,
+            taskCount: tasks.count,
+            doneMilestones: milestones.filter(\.done).count,
+            milestoneCount: milestones.count
+        )
+    }
+
+    static func nextAction(_ tasks: [TaskItem], now: Date) -> TaskItem? {
+        Ranking.ordered(tasks, now: now).first
+    }
+
+    static func focusMinutes(taskIDs: Set<UUID>, sessions: [FocusSession], now: Date) -> Int {
+        sessions.reduce(0) { sum, session in
+            guard let id = session.taskID, taskIDs.contains(id), session.end > session.start, session.start < now else { return sum }
+            return sum + max(0, Int(min(now, session.end).timeIntervalSince(session.start) / 60))
+        }
+    }
+
+    static func included(_ project: Project, tasks: [TaskItem] = [], lane: ProjectLane?, query: String) -> Bool {
+        if let lane, self.lane(project) != lane { return false }
+        let text = query.trimmed
+        guard !text.isEmpty else { return true }
+        if project.title.localizedCaseInsensitiveContains(text) { return true }
+        if project.area?.name.localizedCaseInsensitiveContains(text) == true { return true }
+        let linked = tasks.filter { $0.project?.id == project.id }
+        let pool = linked.isEmpty ? project.tasks : linked
+        return pool.contains { $0.title.localizedCaseInsensitiveContains(text) }
+    }
+
+    static func recommends(_ project: Project) -> Bool {
+        project.status == .active && project.area?.archived != true
+    }
+}
+
 enum Routines {
     static func occurs(_ routine: Routine, on day: Date, calendar: Calendar = .current) -> Bool {
         switch routine.cadence {

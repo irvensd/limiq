@@ -86,9 +86,16 @@ struct ProjectEditor: View {
     @State private var title: String
     @State private var notes: String
     @State private var status: ProjectStatus
-    @State private var role: WorkRole
+    @State private var choice: RoleChoice
+    @State private var resources: String
     @State private var steps: [StepItem]
     @State private var draft = ""
+    @State private var preparedArea = false
+
+    private enum RoleChoice: Hashable {
+        case inherit
+        case set(WorkRole)
+    }
 
     init(project: Project?, area: LifeArea?, inbox: InboxItem?, status: ProjectStatus) {
         self.project = project
@@ -96,8 +103,9 @@ struct ProjectEditor: View {
         _area = State(initialValue: project?.area ?? area)
         _title = State(initialValue: project?.title ?? inbox?.text ?? "")
         _notes = State(initialValue: project?.notes ?? "")
+        _resources = State(initialValue: project?.resources ?? "")
         _status = State(initialValue: project?.status ?? status)
-        _role = State(initialValue: project?.role ?? .ongoing)
+        _choice = State(initialValue: project?.inheritsRole == false && project != nil ? .set(project?.role ?? .ongoing) : .inherit)
         _steps = State(initialValue: project?.milestones ?? [])
     }
 
@@ -106,16 +114,22 @@ struct ProjectEditor: View {
             Section {
                 TextField("Project title", text: $title).accessibilityIdentifier("projectTitle")
                 TextField("Notes", text: $notes, axis: .vertical)
+                TextField("Resources", text: $resources, axis: .vertical)
                 Picker("Area", selection: $area) {
                     Text("Unassigned").tag(nil as LifeArea?)
                     ForEach(data.areas.filter { !$0.archived || $0 == area }) { Text($0.name).tag(Optional($0)) }
                 }
+                .accessibilityIdentifier("projectArea")
                 Picker("Status", selection: $status) { ForEach(ProjectStatus.allCases, id: \.self) { Text($0.name) } }
-                Picker("Designation", selection: $role) { ForEach(WorkRole.allCases, id: \.self) { Text($0.name) } }
+                Picker("Designation", selection: $choice) {
+                    Text("Same as area").tag(RoleChoice.inherit)
+                    ForEach(WorkRole.allCases, id: \.self) { Text($0.name).tag(RoleChoice.set($0)) }
+                }
             } footer: {
                 if status != .active { Text("Only active projects contribute tasks to Today.") }
                 else if area == nil || area?.archived == true { Text("Choose an active area for this project.") }
                 else if let project, area != project.area { Text("Moving this project moves its tasks and clears their previous goal links.") }
+                else if case .inherit = choice { Text("Same as area uses \(area?.role.name ?? "the area designation"). Choose a designation here when this project should differ.") }
             }
             ChecklistEditor(title: "Milestone", items: $steps, draft: $draft)
             if let project {
@@ -134,15 +148,28 @@ struct ProjectEditor: View {
             }
         }.navigationTitle(project == nil ? "New project" : "Edit project")
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                guard !preparedArea else { return }
+                preparedArea = true
+                if project == nil && area == nil && status == .active {
+                    area = data.activeAreas.sorted { $0.position < $1.position }.first
+                }
+            }
             .toolbar {
                 EditActions(disabled: title.trimmed.isEmpty || (status == .active && area?.archived != false)) {
                     let item = project ?? Project(title.trimmed)
                     if project == nil { workspace.context.insert(item) }
                     item.title = title.trimmed
                     item.notes = notes
+                    item.resources = resources
                     item.area = area
                     item.status = status
-                    item.role = role
+                    switch choice {
+                    case .inherit: item.inheritsRole = true
+                    case let .set(role):
+                        item.inheritsRole = false
+                        item.role = role
+                    }
                     item.milestones = steps.appendingDraft(draft)
                     for task in item.tasks where task.area != area {
                         task.area = area

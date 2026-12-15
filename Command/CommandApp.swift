@@ -96,8 +96,8 @@ struct CommandTabs: View {
             Tab("Today", systemImage: "sun.max.fill", value: 0) {
                 NavigationStack { TodayView(tab: $tab) }
             }
-            Tab("Areas", systemImage: "square.grid.2x2.fill", value: 1) {
-                NavigationStack { AreasView() }
+            Tab("Projects", systemImage: "folder.fill", value: 1) {
+                NavigationStack { ProjectsHome() }
             }
             Tab("Capture", systemImage: "plus.circle.fill", value: 2) {
                 NavigationStack { CaptureView() }
@@ -124,7 +124,7 @@ struct CommandTabs: View {
                 case let .block(block, day, title, protected):
                     BlockEditor(block: block, day: day, suggested: title, protected: protected)
                 case let .inbox(item): InboxOrganizer(item: item)
-                case .focus: FocusView()
+                case let .focus(task): FocusView(preferred: task)
                 case .settings: SettingsView()
                 case .dayPlan: DayPlannerView()
                 case let .routine(routine, area): RoutineEditor(routine: routine, area: area)

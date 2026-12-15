@@ -20,7 +20,45 @@ extension String {
 extension View {
     func commandScreen() -> some View {
         contentMargins(.top, 8, for: .scrollContent)
-            .contentMargins(.bottom, 24, for: .scrollContent)
+            .contentMargins(.bottom, 56, for: .scrollContent)
+    }
+}
+
+struct MetricReadout: View {
+    let title: String
+    let value: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value).font(.subheadline.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+            Text(title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct CapacityStrip: View {
+    let load: DayLoad
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            MetricReadout(title: "Available", value: Metrics.duration(load.total))
+            MetricReadout(title: "Open", value: Metrics.duration(load.available))
+            MetricReadout(title: "Scheduled", value: Metrics.duration(load.scheduled))
+            MetricReadout(title: "Unscheduled", value: Metrics.duration(load.estimated))
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Available \(Metrics.duration(load.total)), open \(Metrics.duration(load.available)), scheduled \(Metrics.duration(load.scheduled)), unscheduled \(Metrics.duration(load.estimated))")
+    }
+}
+
+struct EmptyNote: View {
+    let title: String
+    let symbol: String
+    var body: some View {
+        Label(title, systemImage: symbol)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

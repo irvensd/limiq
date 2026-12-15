@@ -7,72 +7,63 @@ struct TodayView: View {
     @Binding var tab: Int
     @State private var priorities = true
     @State private var schedule = true
-    @State private var goals = false
+    @State private var goals = true
+    @State private var routinesOpen = true
     @State private var showLibrary = false
     @State private var showBriefing = false
+    @State private var showCapacity = false
     @AppStorage("focusTarget") private var target = 120
 
     var body: some View {
         let brief = Briefing(data)
+        let routines = data.routines.filter { Routines.occurs($0, on: data.now) }
         List {
-            VStack(spacing: 20) {
+            VStack(alignment: .leading, spacing: 10) {
                 Button { showBriefing = true } label: {
-                    VStack(alignment: .leading, spacing: 9) {
+                    VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
                             Image(systemName: "sparkles").foregroundStyle(Color.command)
                             Text("Daily briefing").font(.headline)
                             Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
                         }
                         Text(summary(brief)).font(.subheadline).foregroundStyle(.primary.opacity(0.74))
-                            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                            .multilineTextAlignment(.leading).lineLimit(2)
                     }
-                    .padding(.leading, 18).padding(.vertical, 24).padding(.bottom, 8)
-                    .frame(maxWidth: .infinity, minHeight: 122, alignment: .leading)
+                    .padding(.leading, 14).padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
                     .background { BriefingArt().opacity(size.isAccessibilitySize ? 0.22 : 1) }
-                    .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
-                let columns = size.isAccessibilitySize ? 1 : 2
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 15) {
-                    Button { showLibrary = true } label: {
-                        Stat(title: "Tasks", value: "\(brief.done.count)/\(brief.total)", symbol: "checkmark",
-                             progress: Metrics.fraction(Double(brief.done.count), Double(brief.total)), color: .command)
+                HStack(spacing: 14) {
+                    Button { workspace.editor = .dayPlan } label: {
+                        Label("Plan my day", systemImage: "list.bullet.clipboard")
                     }
-                    Button {
-                        workspace.calendar.selectedDay = data.now.day
-                        tab = 3
-                    } label: {
-                        Stat(title: "Open time", value: Metrics.duration(brief.load.available), symbol: "clock",
-                             progress: Metrics.fraction(Double(brief.load.available), Double(max(1, brief.load.workable))), color: .orange)
-                    }
-                    Button { workspace.editor = .focus } label: {
-                        Stat(title: data.running == nil ? "Focus" : "Focusing", value: Metrics.duration(brief.focus),
-                             symbol: "timer", progress: Metrics.fraction(Double(brief.focus), Double(target)), color: .teal)
-                    }
-                    Button { tab = 4 } label: {
-                        Stat(title: "Goals", value: brief.strategy.formatted(.percent.precision(.fractionLength(0))),
-                             symbol: "scope", progress: brief.strategy, color: .purple)
+                    .accessibilityIdentifier("planMyDay")
+                    if brief.load.conflicts > 0 || brief.load.overloaded {
+                        Button { showCapacity = true } label: {
+                            Label(pressure(brief.load), systemImage: "exclamationmark.triangle")
+                                .foregroundStyle(.orange)
+                        }
                     }
                 }
-                Button { workspace.editor = .dayPlan } label: {
-                    Label("Plan my day", systemImage: "list.bullet.clipboard")
-                        .font(.headline).foregroundStyle(Color.command)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }.accessibilityIdentifier("planMyDay")
-                if brief.load.conflicts > 0 || brief.load.overloaded {
-                    Button {
-                        workspace.calendar.selectedDay = data.now.day
-                        tab = 3
-                    } label: {
-                        Label(pressure(brief.load), systemImage: "exclamationmark.triangle")
-                            .font(.subheadline.weight(.medium)).foregroundStyle(.orange)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                Divider()
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(.plain)
-            .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 0, trailing: 20))
+            .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 0, trailing: 20))
             .listRowSeparator(.hidden)
+
+            if let running = data.running {
+                Button { workspace.editor = .focus() } label: {
+                    Label("Focusing on \(running.subject)", systemImage: "timer")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.teal)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .listRowSeparator(.hidden)
+                .accessibilityHint("Opens the focus timer")
+            }
 
             DashboardHeader("Top priorities", expanded: $priorities) {
                 Button("View all") { showLibrary = true }
@@ -85,6 +76,8 @@ struct TodayView: View {
                 }
                 ForEach(brief.priorities) { task in TaskRow(task: task) }
             }
+            todayStats(brief)
+            if !brief.next.isEmpty {
             DashboardHeader("Up next", expanded: $schedule) {
                 Button("See plan") {
                     workspace.calendar.selectedDay = data.now.day
@@ -92,15 +85,32 @@ struct TodayView: View {
                 }
             }
             if schedule {
-                if brief.next.isEmpty { Text("No more commitments today.").foregroundStyle(.secondary) }
                 ForEach(brief.next.prefix(3)) { event in TimelineRow(event: event) }
             }
+            }
+            if !routines.isEmpty {
+                DashboardHeader("Routines", expanded: $routinesOpen) { }
+                if routinesOpen {
+                    ForEach(routines) { routine in
+                        NavigationLink { RoutineRun(routine: routine) } label: {
+                            HStack {
+                                Text(routine.title)
+                                Spacer()
+                                if Routines.isComplete(routine, on: data.now, logs: data.logs) {
+                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.command)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !brief.pinned.isEmpty {
             DashboardHeader("Pinned objectives", expanded: $goals) {
                 Button("Review") { tab = 4 }
             }
             if goals {
-                if brief.pinned.isEmpty { Text("Pin a goal from its area to keep it here.").foregroundStyle(.secondary) }
                 ForEach(brief.pinned) { goal in GoalRow(goal: goal) }
+            }
             }
         }
         .listStyle(.plain)
@@ -130,6 +140,7 @@ struct TodayView: View {
         }
         .navigationDestination(isPresented: $showLibrary) { TaskLibrary() }
         .navigationDestination(isPresented: $showBriefing) { DailyBriefingView() }
+        .navigationDestination(isPresented: $showCapacity) { DayCapacityView() }
     }
 
     private var todayLine: String {
@@ -142,15 +153,43 @@ struct TodayView: View {
         let overdue = brief.overdue.count
         let open = Metrics.duration(brief.load.available)
         let first = overdue > 0 ? "\(overdue) overdue" : "\(open) open"
-        let second = brief.load.overloaded ? "Day is overloaded" : "\(brief.load.scheduled)m scheduled"
+        let second = brief.load.overloaded ? "Day is overloaded" : "\(Metrics.duration(brief.load.scheduled)) scheduled"
         return "\(first)  ·  \(second)"
     }
 
     private func pressure(_ load: DayLoad) -> String {
-        var parts: [String] = []
-        if load.conflicts > 0 { parts.append("\(load.conflicts) overlap\(load.conflicts == 1 ? "" : "s")") }
-        if load.overloaded { parts.append(load.reason) }
-        return parts.joined(separator: " · ")
+        if load.overloaded && load.conflicts > 0 { return "Overloaded · commitments overlap" }
+        return load.overloaded ? "Overloaded" : "Commitments overlap"
+    }
+
+    private func todayStats(_ brief: Briefing) -> some View {
+        let columns = size.isAccessibilitySize ? 1 : 2
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 12) {
+            Button { showLibrary = true } label: {
+                Stat(title: "Tasks", value: "\(brief.done.count)/\(brief.total)", symbol: "checkmark",
+                     progress: Metrics.fraction(Double(brief.done.count), Double(brief.total)), color: .command)
+            }
+            .accessibilityHint("Opens the task list")
+            Button { showCapacity = true } label: {
+                Stat(title: "Open time", value: Metrics.duration(brief.load.available), symbol: "clock",
+                     progress: Metrics.fraction(Double(brief.load.available), Double(max(1, brief.load.workable))), color: .orange)
+            }
+            .accessibilityIdentifier("openTime")
+            .accessibilityHint("Shows how open time is calculated")
+            Button { workspace.editor = .focus() } label: {
+                Stat(title: data.running == nil ? "Focus" : "Focusing", value: Metrics.duration(brief.focus),
+                     symbol: "timer", progress: Metrics.fraction(Double(brief.focus), Double(target)), color: .teal)
+            }
+            .accessibilityHint("Opens the focus timer")
+            Button { tab = 4 } label: {
+                Stat(title: "Goals", value: brief.strategy.formatted(.percent.precision(.fractionLength(0))),
+                     symbol: "scope", progress: brief.strategy, color: .purple)
+            }
+            .accessibilityHint("Opens the weekly review")
+        }
+        .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 4, trailing: 20))
+        .listRowSeparator(.hidden)
     }
 }
 
@@ -250,6 +289,44 @@ struct DailyBriefingView: View {
                 Section("Pinned objectives") { ForEach(brief.pinned) { GoalRow(goal: $0) } }
             }
         }.navigationTitle("Daily briefing")
+    }
+}
+
+struct DayCapacityView: View {
+    @Environment(\.records) private var data
+    var day: Date?
+    var body: some View {
+        let moment = day ?? data.now
+        let load = data.load(on: moment)
+        List {
+            Section {
+                CapacityStrip(load: load)
+                LabeledContent("Total availability", value: Metrics.duration(load.total))
+                LabeledContent("Still open", value: Metrics.duration(load.available))
+                LabeledContent("Scheduled", value: Metrics.duration(load.scheduled))
+                LabeledContent("Unscheduled estimates", value: Metrics.duration(load.estimated))
+                if load.scheduledOutside > 0 {
+                    LabeledContent("Outside availability", value: Metrics.duration(load.scheduledOutside))
+                }
+                if load.conflicts > 0 { LabeledContent("Overlaps", value: "\(load.conflicts)") }
+                Text(load.reason).font(.footnote).foregroundStyle(load.overloaded ? .orange : .secondary)
+            } footer: {
+                Text("Open time is what remains in the day’s windows after the current time, scheduled commitments, and protected time. Overlapping minutes are counted once. Adjust the windows below.")
+            }
+            if !load.windows.isEmpty {
+                Section("Open windows") {
+                    ForEach(load.windows) { window in
+                        LabeledContent(window.start.formatted(date: .omitted, time: .shortened), value: Metrics.duration(window.minutes))
+                    }
+                }
+            }
+            Section {
+                NavigationLink("Edit availability") { AvailabilityEditor() }
+                    .accessibilityIdentifier("editAvailability")
+            }
+        }
+        .navigationTitle("Open time")
+        .commandScreen()
     }
 }
 

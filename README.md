@@ -31,11 +31,32 @@ Audit before this release: the five tabs, SwiftData models, and V1.2 services we
 - First launch with an empty store offers four optional steps: areas, classification, availability, and permissions, then an empty workspace or demonstration data. Skip creates the default areas and no examples. Existing stores skip onboarding. Removing demonstration data deletes only records marked as examples.
 - Settings adds the display name, availability, appearance, calendar choice, export, and import. Import adds a copy after confirmation and does not delete local records.
 
+## V1.4 experience redesign
+
+The Areas tab is now Projects. Life areas remain the categories behind projects, goals, and tasks, and they are edited in Settings. No model was replaced. `Project` gained `resources` and `inheritsRole`, both with defaults, so an existing store opens without copying or deleting records.
+
+- A new project follows its area’s classification. A project saved before this version keeps the designation it already stored until you choose “Same as area” or another designation. Strategic rank still cannot pass an overdue or critical task.
+- The project list groups strategic, active, paused, someday, and completed work. Search and one filter cover the list. Opening a project shows its tasks, milestones, and notes. Editing, pausing, and parking live in the project menu. Task progress and milestone progress appear only when those records exist.
+- Today leads with the next tasks, a shorter briefing, and a shorter overload warning. Open time explains the calculation and edits availability. Routines and pinned goals appear only when they exist.
+- Capture saves text without an area, project, or deadline. Organizing still converts an inbox item into a task, reminder, note, or parked project.
+- Plan keeps the agenda and can show an hourly timeline of availability, protected time, scheduled commitments, and planned tasks. Deadlines stay in the list. Apple Calendar remains read-only.
+- Review answers what was finished, where the time went, and what needs attention. Estimated work, scheduled time, and measured focus stay separate. The older breakdown is under More detail.
+
+## V1.5 polish
+
+The five tabs and the local store are unchanged. This release tightens the screens and closes a few inconsistencies.
+
+- Today groups the briefing, Plan my day, and an overload warning. A running focus session stays visible. Each statistic opens the screen that explains it. Lists keep extra room above the tab bar.
+- Project rows show the area icon and color. Paused, parked, and completed projects use a quieter status mark. Goals and routines are on the Projects tab. Life areas stay in Settings.
+- Converting one inbox item cannot insert a second task, project, or note.
+- Plan shows available, open, scheduled, and unscheduled time as four readings. An overloaded day opens the calculation and the availability editor. Deadlines change only when a deadline is edited.
+- Review restores the weekly completion ring, charts all seven days in tasks, and colors time by area. A task due earlier in the week appears as overdue and is not listed again as still due. The longer breakdown is a More detail screen.
+
 ## Using Command
 
 - Tap the Focus ring on Today to start a session. Tap the ellipsis to change your daily target, manage access or remove sample data.
 - Use View all for the complete task library, including unscheduled tasks. Swipe right on a task to complete or reopen it. Repeating tasks create the next occurrence when completed.
-- Swipe an area to archive it. Use Edit to reorder areas. Swipe a project to add a linked task or move the project to the parking lot.
+- Projects is the working list. Life areas, including archive and reorder, are in Today → Settings. Open a project to add a task or change its status.
 - Capture saves to the inbox first. Use the item menu to turn an entry into a task, reminder or parked project.
 - Plan shows time blocks and task deadlines separately. With optional Calendar access, existing events are overlaid without importing or modifying them. Command schedules the nearest 64 local alerts, including any running focus timer, and refreshes the queue as work changes.
 - Review reports completions, deadlines still open, and focus for the selected week. Goals show their current measured values.

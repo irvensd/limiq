@@ -1,4 +1,5 @@
 import SwiftUI
+import Charts
 
 struct ReviewView: View {
     @Environment(\.records) private var data
@@ -8,7 +9,6 @@ struct ReviewView: View {
     var body: some View {
         let week = data.now.days(offset * 7).week
         let report = WeeklyReport(data, week: week)
-        let total = report.completed.count + report.unfinished.count
         List {
             Section {
                 HStack {
@@ -19,89 +19,87 @@ struct ReviewView: View {
                     Spacer()
                     Button("Next week", systemImage: "chevron.right") { offset += 1 }.disabled(offset == 0)
                 }.labelStyle(.iconOnly).buttonStyle(.borderless).padding(.vertical, 6)
-                HStack(spacing: 24) {
-                    let rate = Metrics.fraction(Double(report.completed.count), Double(total))
+            }
+            Section {
+                HStack(spacing: 18) {
+                    let open = report.unfinished.count + report.overdue.count
+                    let rate = Metrics.fraction(Double(report.completed.count), Double(report.completed.count + open))
                     ZStack {
                         Ring(value: rate, color: .command, width: 8)
-                        Text(rate, format: .percent.precision(.fractionLength(0))).font(.title3.bold())
-                    }.frame(width: 78, height: 78)
-                    VStack(alignment: .leading, spacing: 9) {
-                        Label("\(report.completed.count) completed", systemImage: "checkmark.circle")
-                        Label("\(report.unfinished.count) unfinished", systemImage: "circle.dashed")
-                        Label("\(Metrics.duration(report.focus)) focus", systemImage: "timer")
-                    }.font(.subheadline.weight(.medium))
-                }.padding(.vertical, 14)
-            } footer: {
-                Text("Completion compares work finished this week with open tasks due in the same week.")
-            }
-            Section("Consistency · \(report.counts.filter { $0 > 0 }.count) active days") {
-                HStack(alignment: .bottom) {
-                    ForEach(0..<7, id: \.self) { index in
-                        let day = week.start.days(index)
-                        let count = report.counts[index]
-                        let portion = Metrics.fraction(Double(count), Double(report.counts.max() ?? 0))
-                        VStack(spacing: 8) {
-                            Text("\(count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                            Capsule().fill(count > 0 ? Color.command : Color.secondary.opacity(0.2))
-                                .frame(width: 15, height: 5 + portion * 55)
-                            Text(day, format: .dateTime.weekday(.narrow)).font(.caption.bold())
-                        }.frame(maxWidth: .infinity).accessibilityElement(children: .combine)
-                            .accessibilityLabel("\(day.formatted(.dateTime.weekday(.wide))), \(count) completed")
+                        Text(rate, format: .percent.precision(.fractionLength(0))).font(.subheadline.bold())
                     }
-                }.padding(.vertical, 10)
-            }
-            Section {
-                DisclosureGroup("Unfinished · \(report.unfinished.count)") {
-                    ForEach(report.unfinished) { TaskRow(task: $0) }
-                }
-                DisclosureGroup("Completed · \(report.completed.count)") {
-                    ForEach(report.completed) { TaskRow(task: $0) }
-                }
-                DisclosureGroup("Focus · \(Metrics.duration(report.focus))") {
-                    ForEach(data.sessions.filter { week.overlaps($0.start, min(data.now, $0.end)) }) { session in
-                        LabeledContent(session.subject, value: Metrics.duration(Metrics.focusSeconds([session], in: week, now: data.now) / 60))
-                    }
-                    if offset == 0 { Button("Focus timer") { workspace.editor = .focus } }
-                }
-            }
-            Section {
-                if report.neglected.isEmpty { Text("No neglected areas.").foregroundStyle(.secondary) }
-                ForEach(report.neglected) { area in
-                    NavigationLink { AreaDetail(area: area) } label: {
-                        Label(area.name, systemImage: area.symbol)
+                    .frame(width: 72, height: 72)
+                    .accessibilityLabel("\(report.completed.count) of \(report.completed.count + open) finished")
+                    VStack(alignment: .leading, spacing: 6) {
+                        if report.completed.isEmpty {
+                            Text("Nothing completed this week.").foregroundStyle(.secondary)
+                        } else {
+                            Text("\(report.completed.count) completed").font(.subheadline.weight(.medium))
+                            ForEach(report.completed.prefix(3)) { Text($0.title).font(.subheadline) }
+                        }
                     }
                 }
-            } header: { Text("Needs attention") } footer: {
-                Text("Areas with outstanding work but no task completion or focus time during this week.")
-            }
-            Section("Scheduled time by area") {
-                if report.allocation.isEmpty { Text("No time blocks were recorded this week.").foregroundStyle(.secondary) }
-                ForEach(Array(report.allocation.enumerated()), id: \.offset) { _, entry in
-                    LabeledContent(entry.name, value: Metrics.duration(entry.minutes))
+                Chart(Array(0..<7), id: \.self) { index in
+                    BarMark(
+                        x: .value("Day", index),
+                        y: .value("Tasks", report.counts[index])
+                    )
+                    .foregroundStyle(Color.command)
                 }
+                .chartYAxisLabel("Tasks")
+                .chartXAxis {
+                    AxisMarks(values: Array(0..<7)) { value in
+                        AxisValueLabel {
+                            if let index = value.as(Int.self) {
+                                Text(week.start.days(index), format: .dateTime.weekday(.narrow))
+                            }
+                        }
+                    }
+                }
+                .chartYAxis { AxisMarks(position: .leading) }
+                .frame(height: 150)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accomplished(report, week: week))
+            } header: { Text("What did I accomplish?") } footer: {
+                Text("The ring is finished work against work still due this week. The chart counts tasks completed on each day, including days with none.")
             }
             Section {
-                LabeledContent("Estimated on tasks", value: Metrics.duration(report.planned))
-                LabeledContent("Estimated on completed tasks", value: Metrics.duration(report.estimatedDone))
+                if report.allocation.isEmpty {
+                    EmptyNote(title: "No time blocks were recorded this week.", symbol: "calendar")
+                } else {
+                    Chart(report.allocation, id: \.name) { entry in
+                        BarMark(x: .value("Minutes", entry.minutes), y: .value("Area", entry.name))
+                            .foregroundStyle(Color.palette[entry.color % Color.palette.count])
+                    }
+                    .chartXAxisLabel("Minutes")
+                    .frame(height: CGFloat(report.allocation.count) * 32 + 24)
+                }
+                LabeledContent("Estimated work", value: Metrics.duration(report.planned))
+                LabeledContent("Scheduled time", value: Metrics.duration(report.scheduled))
                 LabeledContent("Measured focus", value: Metrics.duration(report.actual))
-                LabeledContent("Scheduled blocks", value: Metrics.duration(report.scheduled))
-            } header: { Text("Estimates and measured time") } footer: {
-                Text("Measured focus is recorded time. Estimates stay separate, so a focused task is not counted twice.")
-            }
-            Section("Neglected strategic objectives") {
-                if report.neglectedGoals.isEmpty { Text("No neglected strategic goals.").foregroundStyle(.secondary) }
-                ForEach(report.neglectedGoals) { GoalRow(goal: $0) }
-            }
-            Section("Overdue") {
-                if report.overdue.isEmpty { Text("No overdue commitments.").foregroundStyle(.secondary) }
-                ForEach(report.overdue) { TaskRow(task: $0) }
+            } header: { Text("Where did my time go?") } footer: {
+                Text("Estimated work is the guess on tasks due this week. Scheduled time is blocks on the plan. Measured focus is time you recorded. A focused task is not added to its estimate.")
             }
             Section {
+                if report.overdue.isEmpty && report.unfinished.isEmpty && report.neglectedGoals.isEmpty {
+                    Text("Nothing is waiting.").foregroundStyle(.secondary)
+                }
+                if !report.overdue.isEmpty {
+                    Text("\(report.overdue.count) overdue").font(.subheadline.bold())
+                    ForEach(report.overdue.prefix(3)) { TaskRow(task: $0) }
+                }
+                if !report.unfinished.isEmpty {
+                    Text("\(report.unfinished.count) still due this week").font(.subheadline.bold())
+                    ForEach(report.unfinished.prefix(3)) { TaskRow(task: $0) }
+                }
+                if !report.neglectedGoals.isEmpty {
+                    ForEach(report.neglectedGoals.prefix(3)) { GoalRow(goal: $0) }
+                }
                 NavigationLink("Plan the unfinished work") { WeeklyPlanView(report: report) }
-            }
-            Section("Current goal progress") {
-                if data.activeGoals.isEmpty { Text("Create a goal in Areas to track progress.").foregroundStyle(.secondary) }
-                ForEach(data.activeGoals) { GoalRow(goal: $0) }
+            } header: { Text("What needs attention next?") }
+            Section {
+                NavigationLink("More detail") { ReviewDetail(report: report, week: week) }
+                    .accessibilityIdentifier("moreDetail")
             }
         }
         .commandScreen()
@@ -109,6 +107,55 @@ struct ReviewView: View {
         .toolbar {
             if offset != 0 { Button("This week") { offset = 0 } }
         }
+    }
+
+    private func accomplished(_ report: WeeklyReport, week: DateInterval) -> String {
+        let days = (0..<7).map { index in
+            let day = week.start.days(index).formatted(.dateTime.weekday(.wide))
+            return "\(day) \(report.counts[index])"
+        }.joined(separator: ", ")
+        return "\(report.completed.count) completed. \(days)"
+    }
+}
+
+struct ReviewDetail: View {
+    @Environment(\.records) private var data
+    @Environment(Workspace.self) private var workspace
+    let report: WeeklyReport
+    let week: DateInterval
+
+    var body: some View {
+        let sessions = data.sessions.filter { week.overlaps($0.start, min(data.now, $0.end)) }
+        List {
+            Section("Completed") {
+                LabeledContent("Estimated on completed tasks", value: Metrics.duration(report.estimatedDone))
+                if report.completed.isEmpty { EmptyNote(title: "Nothing completed.", symbol: "checkmark.circle") }
+                ForEach(report.completed) { TaskRow(task: $0) }
+            }
+            if !report.neglected.isEmpty {
+                Section {
+                    ForEach(report.neglected) { area in
+                        NavigationLink { AreaDetail(area: area) } label: {
+                            Label(area.name, systemImage: area.symbol)
+                        }
+                    }
+                } header: { Text("Areas without activity") } footer: {
+                    Text("These areas had work and no completion or focus during the week.")
+                }
+            }
+            Section("Measured focus") {
+                if sessions.isEmpty { EmptyNote(title: "No focus was recorded.", symbol: "timer") }
+                ForEach(sessions) { session in
+                    LabeledContent(session.subject, value: Metrics.duration(Metrics.focusSeconds([session], in: week, now: data.now) / 60))
+                }
+                Button("Focus timer") { workspace.editor = .focus() }
+            }
+            if !data.activeGoals.isEmpty {
+                Section("Goals") { ForEach(data.activeGoals) { GoalRow(goal: $0) } }
+            }
+        }
+        .navigationTitle("More detail")
+        .commandScreen()
     }
 }
 

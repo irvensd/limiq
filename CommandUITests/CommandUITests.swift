@@ -156,8 +156,11 @@ import XCTest
 
     func testPlanAndReviewTabsOpen() {
         app.tabBars.buttons["Plan"].tap()
-        XCTAssertTrue(app.buttons["timelineToggle"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["Available"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["planMenu"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Open time"].waitForExistence(timeout: 5))
+        app.buttons["planMenu"].tap()
+        XCTAssertTrue(app.buttons["timelineToggle"].waitForExistence(timeout: 5))
+        app.buttons["timelineToggle"].tap()
         app.tabBars.buttons["Review"].tap()
         XCTAssertTrue(app.staticTexts["What did I accomplish?"].waitForExistence(timeout: 8))
         let detail = app.buttons["moreDetail"]

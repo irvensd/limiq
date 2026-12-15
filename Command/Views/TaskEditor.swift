@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct TaskEditor: View {
     @Environment(Workspace.self) private var workspace
@@ -143,54 +144,323 @@ struct TaskEditor: View {
 struct CaptureView: View {
     @Environment(Workspace.self) private var workspace
     @Environment(\.records) private var data
+    @Environment(\.dynamicTypeSize) private var size
     @State private var text = ""
-    @State private var kind = CaptureKind.idea
-    @State private var showArchived = false
+    @State private var kind = CaptureKind.task
+    @State private var area: LifeArea?
+    @State private var due: Date?
+    @State private var showDate = false
     @FocusState private var focused: Bool
+
+    private let lanes: [CaptureKind] = [.task, .note, .workout, .sermon, .reminder]
+
+    var body: some View {
+        let recent = Array(data.openInbox.prefix(3))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Capture").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                    Text("Quickly capture what’s on your mind.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                composer
+                chips
+                recentHeader
+                if recent.isEmpty {
+                    Text("Nothing captured yet.").font(.subheadline).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 8)
+                } else {
+                    VStack(spacing: 10) {
+                        ForEach(recent) { item in captureRow(item) }
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .padding(.bottom, 12)
+            .background(alignment: .top) {
+                BriefingArt()
+                    .frame(height: 210)
+                    .mask(LinearGradient(colors: [.black, .black.opacity(0.85), .clear], startPoint: .top, endPoint: .bottom))
+                    .padding(.horizontal, -20)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .background(Color(.systemGroupedBackground))
+        .commandScreen()
+        .scrollDismissesKeyboard(.immediately)
+        .toolbar(.hidden, for: .navigationBar)
+        .safeAreaInset(edge: .top, spacing: 0) { captureHeader }
+        .background { TapOutsideToDismiss { focused = false } }
+        .onAppear { focused = true }
+        .sheet(isPresented: $showDate) { dateSheet }
+    }
+
+    private var captureHeader: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "mountain.2.fill")
+                    .font(.footnote.weight(.bold)).foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .background(Color.command, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                Text("Command").font(.title3.bold())
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 8)
+            Button { workspace.editor = .settings } label: {
+                Image(systemName: "ellipsis").font(.title3.bold()).foregroundStyle(.primary)
+                    .frame(width: 44, height: 44)
+                    .background(Color(.secondarySystemBackground), in: Circle())
+            }
+            .accessibilityLabel("Settings")
+            Menu {
+                ForEach(lanes, id: \.self) { lane in
+                    Button(lane.name, systemImage: lane.symbol) {
+                        kind = lane
+                        if text.trimmed.isEmpty { focused = true } else { capture(as: lane) }
+                    }
+                }
+                Divider()
+                Button("Detailed task", systemImage: "checklist") { workspace.editor = .task() }
+            } label: {
+                Image(systemName: "plus").font(.title3.weight(.semibold)).foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(Color.command, in: Circle())
+            }
+            .accessibilityLabel("Add")
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 8)
+        .background(Color(.systemGroupedBackground).opacity(0.94))
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            TextField("", text: $text, axis: .vertical)
+                .lineLimit(2...6)
+                .focused($focused)
+                .accessibilityIdentifier("captureText")
+                .accessibilityLabel(prompt)
+                .accessibilityHint("Type or dictate. Nothing else is required.")
+                .overlay(alignment: .topLeading) {
+                    if text.isEmpty {
+                        Text(prompt)
+                            .font(.body)
+                            .foregroundStyle(.tertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 72, alignment: .topLeading)
+            if area != nil || due != nil {
+                HStack(spacing: 8) {
+                    if let area { Text(area.name) }
+                    if let due { Text(due.formatted(date: .abbreviated, time: .shortened)) }
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            }
+            HStack(spacing: 16) {
+                Button { showDate = true } label: {
+                    Image(systemName: due == nil ? "calendar" : "calendar.badge.clock")
+                }
+                .accessibilityLabel("Date")
+                Menu {
+                    Button("No area") { area = nil }
+                    ForEach(data.activeAreas) { item in Button(item.name) { area = item } }
+                } label: {
+                    Image(systemName: area == nil ? "tag" : "tag.fill")
+                }
+                .accessibilityLabel("Area")
+                Spacer()
+                Button(action: { capture() }) {
+                    Image(systemName: "arrow.up")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(text.trimmed.isEmpty ? Color(.systemGray3) : Color.command, in: Circle())
+                }
+                .disabled(text.trimmed.isEmpty)
+                .accessibilityIdentifier("captureSend")
+                .accessibilityLabel("Capture")
+            }
+            .font(.body.weight(.medium))
+            .foregroundStyle(.secondary)
+            .buttonStyle(.plain)
+        }
+        .padding(16)
+        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.primary.opacity(0.06)))
+    }
+
+    private var chips: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: size.isAccessibilitySize ? 2 : 5)
+        return LazyVGrid(columns: columns, spacing: 8) {
+            ForEach(lanes, id: \.self) { lane in
+                Button { kind = lane } label: {
+                    CaptureChip(kind: lane, selected: kind == lane)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(lane.name)
+                .accessibilityAddTraits(kind == lane ? .isSelected : [])
+            }
+        }
+    }
+
+    private var recentHeader: some View {
+        HStack {
+            Text("Recent captures").font(.headline)
+            Spacer()
+            NavigationLink { CaptureList() } label: {
+                HStack(spacing: 4) {
+                    Text("View all")
+                    Image(systemName: "chevron.right").font(.caption.bold())
+                }
+                .font(.subheadline.weight(.semibold))
+            }
+        }
+    }
+
+    private func captureRow(_ item: InboxItem) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: item.kind.symbol)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(item.kind.tint)
+                .frame(width: 36, height: 36)
+                .background(item.kind.tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.text).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(2)
+                Text("\(item.kind.name) · \(Self.ago(item.created))")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button { workspace.editor = .inbox(item) } label: {
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+                    .frame(width: 32, height: 32)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Organize")
+        }
+        .padding(12)
+        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .contextMenu {
+            Button("Delete", role: .destructive) { workspace.remove(item) }
+        }
+    }
+
+    private var dateSheet: some View {
+        NavigationStack {
+            DatePicker("When", selection: Binding(get: { due ?? Date().addingTimeInterval(3600) }, set: { due = $0 }), displayedComponents: [.date, .hourAndMinute])
+                .datePickerStyle(.graphical)
+                .padding()
+                .navigationTitle("Date")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    Button("Clear") { due = nil; showDate = false }
+                    Button("Done") {
+                        if due == nil { due = Date().addingTimeInterval(3600) }
+                        showDate = false
+                    }
+                }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private var prompt: String { "What's on your mind?" }
+
+    private func capture(as lane: CaptureKind? = nil) {
+        let chosen = lane ?? kind
+        let title = text.trimmed
+        guard !title.isEmpty else { return }
+        let item = InboxItem(title, kind: chosen)
+        item.area = area
+        workspace.context.insert(item)
+        if chosen == .workout {
+            let start = Date()
+            workspace.context.insert(WorkoutSession(title, start: start, end: start.addingTimeInterval(3600)))
+        }
+        if chosen == .sermon {
+            workspace.context.insert(Sermon(title, area: area))
+        }
+        if let due, chosen == .task || chosen == .reminder {
+            let task = TaskItem(title, area: area, due: due)
+            task.notify = chosen == .reminder
+            workspace.context.insert(task)
+        }
+        if workspace.save() {
+            text = ""
+            self.due = nil
+            workspace.feedback += 1
+            focused = true
+        }
+    }
+
+    private static func ago(_ date: Date) -> String {
+        let minutes = max(0, Int(Date().timeIntervalSince(date) / 60))
+        if minutes < 1 { return "Just now" }
+        if minutes < 60 { return "\(minutes)m ago" }
+        let hours = minutes / 60
+        if hours < 24 { return "\(hours)h ago" }
+        return "\(hours / 24)d ago"
+    }
+}
+
+private extension CaptureKind {
+    var tint: Color {
+        switch self {
+        case .task: .command
+        case .note, .idea: .orange
+        case .workout: .pink
+        case .sermon: .purple
+        case .reminder: .teal
+        }
+    }
+}
+
+private struct CaptureChip: View {
+    let kind: CaptureKind
+    let selected: Bool
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: kind.symbol).font(.body.weight(.semibold)).foregroundStyle(kind.tint)
+            Text(kind.name).font(.caption2.weight(.medium)).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
+        }
+        .foregroundStyle(.primary)
+        .frame(maxWidth: .infinity, minHeight: 76)
+        .padding(.vertical, 8)
+        .padding(.horizontal, 2)
+        .background(kind.tint.opacity(selected ? 0.22 : 0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(selected ? kind.tint.opacity(0.5) : .clear, lineWidth: 1.5))
+    }
+}
+
+private struct CaptureList: View {
+    @Environment(Workspace.self) private var workspace
+    @Environment(\.records) private var data
     var body: some View {
         let archived = data.inbox.filter(\.archived)
         List {
-            Section {
-                TextField(prompt, text: $text, axis: .vertical)
-                    .lineLimit(1...6).focused($focused)
-                    .accessibilityIdentifier("captureText")
-                    .accessibilityHint("Type or dictate. Nothing else is required.")
+            if data.openInbox.isEmpty {
+                ContentUnavailableView("Inbox clear", systemImage: "tray", description: Text("Captures you save show up here."))
+            }
+            ForEach(data.openInbox) { item in
                 HStack {
-                    Menu(kind.name) {
-                        ForEach(CaptureKind.allCases, id: \.self) { item in
-                            Button(item.name) { kind = item }
-                        }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.text)
+                        Text(item.kind.name).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Capture", systemImage: "arrow.up.circle.fill", action: capture)
-                        .labelStyle(.titleAndIcon).buttonStyle(.borderless).disabled(text.trimmed.isEmpty)
-                        .accessibilityIdentifier("captureSend")
+                    Button("Organize") { workspace.editor = .inbox(item) }
                 }
-            } footer: {
-                Text("Save now. Area, project, and deadline can be chosen when you organize the inbox.")
             }
-            Section {
-                if data.openInbox.isEmpty {
-                    ContentUnavailableView("Inbox clear", systemImage: "tray", description: Text("Capture a task, idea, note, or reminder. Decide what to do with it later."))
-                }
-                ForEach(data.openInbox) { item in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Label(item.text, systemImage: item.kind.symbol)
-                            Text([item.kind.name, item.area?.name].compactMap { $0 }.joined(separator: " · "))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("Organize", systemImage: "ellipsis.circle") { workspace.editor = .inbox(item) }
-                            .labelStyle(.iconOnly).font(.title3).buttonStyle(.borderless)
-                    }.padding(.vertical, 5)
-                }.onDelete { indices in
-                    for index in indices { workspace.context.delete(data.openInbox[index]) }
-                    workspace.save()
-                }
-            } header: { Text("Inbox · \(data.openInbox.count)") }
+            .onDelete { indices in
+                for index in indices { workspace.context.delete(data.openInbox[index]) }
+                workspace.save()
+            }
             if !archived.isEmpty {
-                DisclosureGroup("Archived · \(archived.count)", isExpanded: $showArchived) {
+                Section("Archived") {
                     ForEach(archived) { item in
                         HStack {
                             Text(item.text).foregroundStyle(.secondary)
@@ -201,28 +471,58 @@ struct CaptureView: View {
                 }
             }
         }
+        .navigationTitle("Captures")
         .commandScreen()
-        .navigationTitle("Capture")
-        .toolbar { Button("New task", systemImage: "plus") { workspace.editor = .task() } }
-        .onAppear { focused = true }
+    }
+}
+
+private struct TapOutsideToDismiss: UIViewRepresentable {
+    var dismiss: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(dismiss: dismiss) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView(frame: .zero)
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        return view
     }
 
-    private var prompt: String {
-        switch kind {
-        case .task: "Task to do"
-        case .idea: "Idea to hold"
-        case .note: "Note to keep"
-        case .reminder: "Reminder"
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.dismiss = dismiss
+        DispatchQueue.main.async {
+            guard let window = uiView.window, context.coordinator.tap == nil else { return }
+            let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.endTap))
+            tap.cancelsTouchesInView = false
+            tap.delegate = context.coordinator
+            window.addGestureRecognizer(tap)
+            context.coordinator.tap = tap
         }
     }
 
-    private func capture() {
-        let item = InboxItem(text.trimmed, kind: kind)
-        workspace.context.insert(item)
-        if workspace.save() {
-            text = ""
-            workspace.feedback += 1
-            focused = true
+    static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
+        if let tap = coordinator.tap { tap.view?.removeGestureRecognizer(tap) }
+        coordinator.tap = nil
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var dismiss: () -> Void
+        var tap: UITapGestureRecognizer?
+        init(dismiss: @escaping () -> Void) { self.dismiss = dismiss }
+
+        @objc func endTap() { dismiss() }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            var view: UIView? = touch.view
+            while let current = view {
+                if current is UITextField || current is UITextView { return false }
+                view = current.superview
+            }
+            return true
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            true
         }
     }
 }

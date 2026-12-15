@@ -263,6 +263,27 @@ import XCTest
         XCTAssertEqual(saved.value as? String, "1")
     }
 
+    func testCaptureKeyboardDismissesWhenTappingAway() {
+        app.tabBars.buttons["Capture"].tap()
+        let field = app.textFields["captureText"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        app.buttons["Add"].tap()
+        XCTAssertTrue(app.buttons["Note"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Workout"].exists)
+        XCTAssertTrue(app.buttons["Sermon idea"].exists)
+        XCTAssertTrue(app.buttons["Reminder"].exists)
+        XCTAssertTrue(app.buttons["Detailed task"].exists)
+        XCTAssertTrue(app.staticTexts["What's on your mind?"].exists)
+        app.collectionViews.buttons["Note"].tap()
+        field.tap()
+        field.typeText("Hold this")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
+        app.staticTexts["Recent captures"].tap()
+        let keyboard = app.keyboards.firstMatch
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == FALSE"), object: keyboard)
+        wait(for: [gone], timeout: 3)
+    }
+
     func testCaptureConvertsToTaskAndPersists() {
         app.tabBars.buttons["Capture"].tap()
         let field = app.textFields["captureText"]

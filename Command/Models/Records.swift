@@ -24,10 +24,27 @@ enum WorkRole: String, Codable, CaseIterable {
 }
 
 enum CaptureKind: String, Codable, CaseIterable {
-    case task, idea, note, reminder
-    var name: String { rawValue.capitalized }
-    var symbol: String { ["checklist", "lightbulb", "note.text", "bell"][index] }
-    private var index: Int { Self.allCases.firstIndex(of: self) ?? 0 }
+    case task, idea, note, reminder, workout, sermon
+    var name: String {
+        switch self {
+        case .task: "Task"
+        case .idea: "Idea"
+        case .note: "Note"
+        case .reminder: "Reminder"
+        case .workout: "Workout"
+        case .sermon: "Sermon idea"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .task: "checkmark.circle"
+        case .idea: "lightbulb"
+        case .note: "note.text"
+        case .reminder: "bell"
+        case .workout: "dumbbell.fill"
+        case .sermon: "book.closed.fill"
+        }
+    }
 }
 
 struct StepItem: Codable, Identifiable, Equatable {

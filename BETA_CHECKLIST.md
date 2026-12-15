@@ -31,9 +31,9 @@ A physical iPhone was not available for the install itself. The iPhone 15 Pro Ma
 ## What to confirm once
 
 - The phone opens the data you already had. Tasks, projects, and plans are still there.
-- Light mode, dark mode, and a larger text size stay readable. The title sits below the Dynamic Island. The last row of Today, Projects, Plan, and Review can scroll above the tab bar.
+- Light mode, dark mode, and a larger text size stay readable. The title sits below the Dynamic Island. The last row of Today, Workspace, Plan, and Review can scroll above the tab bar.
 - Today: open the briefing, Plan my day, and an overload warning if one is showing. Tap each statistic. Change an availability window, save, and confirm open time updates without waiting. Start a focus session, leave the app, come back, and confirm the session is still there until its end.
-- Projects: add a task inside a project and confirm the progress count. Pause and park a project. Open Goals and Routines. Life areas remain under Today → Settings.
+- Workspace: open Projects and add a task inside a project. Confirm the progress count. Pause and park a project. Open Goals and Routines from Workspace. In Workspace settings, hide one module, relaunch, and confirm it stays hidden. Life areas remain under Today → Settings.
 - Capture: save a line with nothing else filled in. Dictate from the keyboard if you want. Convert one inbox item and confirm a single task, project, or note. Archive another item and restore it.
 - Plan: read Available, Open, Scheduled, and Unscheduled. Switch the timeline. Open an overloaded day. Change a deadline only from the task editor and confirm the others stay put.
 - Review: the completion ring, all seven days, and separate estimated work, scheduled time, and measured focus. An overdue task appears once. Open More detail.

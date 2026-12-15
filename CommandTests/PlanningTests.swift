@@ -582,6 +582,86 @@ final class PlanningTests: XCTestCase {
         XCTAssertEqual(project.resources, "")
         XCTAssertEqual(project.role, "strategic")
         XCTAssertEqual(project.title, "Old")
+        XCTAssertTrue(decoded.routines.isEmpty)
+        XCTAssertTrue(decoded.inbox.isEmpty)
+        XCTAssertTrue(decoded.sessions.isEmpty)
+        XCTAssertTrue(decoded.plans.isEmpty)
+    }
+
+    func testModuleLayoutHidesUnfinishedModulesAndPersistsOrder() {
+        let defaults = UserDefaults(suiteName: "CommandModules-\(UUID().uuidString)")!
+        let standard = ModuleLayout.standard
+        XCTAssertEqual(standard.listed.map(\.id), [.projects, .goals, .routines])
+        XCTAssertTrue(standard.pinned.isEmpty)
+        let hidden = standard.setting(.training, enabled: true, pinned: true)
+        XCTAssertEqual(hidden.items.first { $0.id == .training }?.enabled, false)
+        XCTAssertTrue(hidden.pinned.isEmpty)
+        let moved = standard.movingAvailable(from: IndexSet(integer: 0), toOffset: 3)
+        XCTAssertEqual(moved.items.filter { $0.id.available }.map(\.id), [.goals, .routines, .projects])
+        let quiet = moved.setting(.goals, enabled: false, pinned: false)
+        XCTAssertEqual(quiet.listed.map(\.id), [.routines, .projects])
+        ModuleStore.save(quiet, defaults)
+        XCTAssertEqual(ModuleStore.load(defaults).listed.map(\.id), [.routines, .projects])
+        XCTAssertEqual(ModuleStore.load(defaults).items.first { $0.id == .notes }?.enabled, false)
+    }
+
+    func testModuleSignalsDoNotDuplicateASharedTask() {
+        let area = LifeArea("Career", "briefcase.fill", 1, position: 0)
+        let project = Project("Launch", area: area)
+        let goal = Goal("Ship", area: area)
+        let shared = TaskItem("Write", area: area)
+        shared.project = project
+        shared.goal = goal
+        let block = UUID()
+        let data = Records(areas: [area], projects: [project], tasks: [shared], goals: [goal])
+        let signals = ModuleBridge.signals(data)
+        let ids = signals.flatMap(\.taskIDs)
+        XCTAssertEqual(ids.filter { $0 == shared.id }.count, 2)
+        XCTAssertEqual(ModuleBridge.merged(ids).filter { $0 == shared.id }.count, 1)
+        XCTAssertEqual(signals.first { $0.module == .routines }?.blockIDs, [])
+        XCTAssertEqual(ModuleBridge.merged([block, block]).count, 1)
+        XCTAssertTrue(signals.allSatisfy { $0.module.available })
+    }
+
+    @MainActor func testBackupRestoresRoutinesInboxFocusAndPlans() throws {
+        let area = LifeArea("Health", "heart.fill", 5, position: 0)
+        let task = TaskItem("Run", area: area, due: now)
+        let step = StepItem(title: "Stretch")
+        let routine = Routine("Morning", area: area)
+        routine.steps = [step]
+        let log = RoutineLog(routineID: routine.id, day: now.day)
+        log.doneIDs = [step.id]
+        let note = InboxItem("Trail idea", kind: .idea)
+        note.area = area
+        let session = FocusSession(start: now.addingTimeInterval(-600), end: now, subject: "Run", area: area)
+        session.taskID = task.id
+        let plan = DailyPlan(day: now.day)
+        plan.taskIDs = [task.id]
+        let snapshot = CommandSnapshot(Records(areas: [area], tasks: [task], sessions: [session], inbox: [note], plans: [plan], routines: [routine], logs: [log]))
+        var decoded = try JSONDecoder().decode(CommandSnapshot.self, from: JSONEncoder().encode(snapshot))
+        decoded.plans.append(CommandSnapshot.PlanRecord(source: UUID(), day: now.day.days(1), taskIDs: [UUID()]))
+        let schema = Schema([LifeArea.self, Project.self, TaskItem.self, Goal.self, ScheduleBlock.self, Routine.self, RoutineLog.self, InboxItem.self, FocusSession.self, DailyPlan.self])
+        let store = try ModelContainer(for: schema, configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+        decoded.insert(into: store.mainContext)
+        try store.mainContext.save()
+        let tasks = try store.mainContext.fetch(FetchDescriptor<TaskItem>())
+        let routines = try store.mainContext.fetch(FetchDescriptor<Routine>())
+        let logs = try store.mainContext.fetch(FetchDescriptor<RoutineLog>())
+        let inbox = try store.mainContext.fetch(FetchDescriptor<InboxItem>())
+        let sessions = try store.mainContext.fetch(FetchDescriptor<FocusSession>())
+        let plans = try store.mainContext.fetch(FetchDescriptor<DailyPlan>())
+        let restored = try XCTUnwrap(tasks.first)
+        XCTAssertNotEqual(restored.id, task.id)
+        XCTAssertEqual(routines.count, 1)
+        XCTAssertNotEqual(routines.first?.id, routine.id)
+        XCTAssertEqual(routines.first?.steps.map(\.id), [step.id])
+        XCTAssertEqual(logs.first?.routineID, routines.first?.id)
+        XCTAssertEqual(logs.first?.doneIDs, [step.id])
+        XCTAssertEqual(inbox.first?.area?.name, "Health")
+        XCTAssertNotEqual(inbox.first?.id, note.id)
+        XCTAssertEqual(sessions.first?.taskID, restored.id)
+        XCTAssertEqual(plans.count, 1)
+        XCTAssertEqual(plans.first?.taskIDs, [restored.id])
     }
 
     private static var utc: Calendar {

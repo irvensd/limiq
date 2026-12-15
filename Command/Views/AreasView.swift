@@ -1,5 +1,127 @@
 import SwiftUI
 
+struct WorkspaceHome: View {
+    @Environment(\.records) private var data
+    var body: some View {
+        let pinned = ModuleBridge.cards(data, pinnedOnly: true)
+        let listed = ModuleBridge.cards(data, pinnedOnly: false).filter { card in !pinned.contains { $0.id == card.id } }
+        List {
+            if pinned.isEmpty && listed.isEmpty {
+                ContentUnavailableView("No modules are on", systemImage: "square.grid.2x2",
+                                       description: Text("Turn a module on in Workspace settings."))
+            }
+            if !pinned.isEmpty {
+                Section("Pinned") { moduleLinks(pinned) }
+            }
+            if !listed.isEmpty {
+                Section { moduleLinks(listed) }
+            }
+            Section {
+                NavigationLink { ModuleSettings() } label: {
+                    Label("Workspace settings", systemImage: "slider.horizontal.3")
+                }
+                .accessibilityIdentifier("workspaceSettings")
+            }
+        }
+        .commandScreen()
+        .navigationTitle("Workspace")
+    }
+
+    @ViewBuilder private func moduleLinks(_ cards: [ModuleCard]) -> some View {
+        ForEach(cards) { card in
+            NavigationLink { ModuleScreen(id: card.id) } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: card.symbol)
+                        .font(.body.weight(.medium)).foregroundStyle(Color.command)
+                        .frame(width: 38, height: 38)
+                        .background(Color.command.opacity(0.12), in: RoundedRectangle(cornerRadius: 11))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(card.title).fontWeight(.medium)
+                        Text(card.status).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            .accessibilityIdentifier("openModule \(card.id.rawValue)")
+            .accessibilityLabel("\(card.title), \(card.status)")
+        }
+    }
+}
+
+struct ModuleScreen: View {
+    let id: ModuleID
+    var body: some View {
+        switch id {
+        case .projects: ProjectsHome()
+        case .goals: GoalLibrary()
+        case .routines: RoutineList()
+        case .training, .sermon, .notes: EmptyView()
+        }
+    }
+}
+
+struct ModuleSettings: View {
+    @Environment(Workspace.self) private var workspace
+    @State private var layout = ModuleStore.load()
+
+    var body: some View {
+        let available = layout.items.filter { $0.id.available }
+        List {
+            Section {
+                ForEach(available) { item in
+                    let enabled = layout.items.first { $0.id == item.id }?.enabled ?? false
+                    let pinned = layout.items.first { $0.id == item.id }?.pinned ?? false
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(item.id.title).fontWeight(.medium)
+                        Text(item.id.summary).font(.caption).foregroundStyle(.secondary)
+                        Toggle("Show in Workspace", isOn: Binding(get: { enabled }, set: { on in
+                            let current = ModuleStore.load()
+                            let keep = current.items.first { $0.id == item.id }?.pinned ?? false
+                            layout = current.setting(item.id, enabled: on, pinned: on && keep)
+                            store()
+                        }))
+                        .accessibilityIdentifier("moduleEnabled \(item.id.rawValue)")
+                        Toggle("Pin", isOn: Binding(get: { pinned }, set: { on in
+                            layout = ModuleStore.load().setting(item.id, enabled: true, pinned: on)
+                            store()
+                        }))
+                        .disabled(!enabled)
+                        .accessibilityIdentifier("modulePinned \(item.id.rawValue)")
+                    }
+                    .padding(.vertical, 4)
+                }
+                .onMove { offsets, destination in
+                    layout = layout.movingAvailable(from: offsets, toOffset: destination)
+                    store()
+                }
+            } header: { Text("Modules") } footer: {
+                Text("Pins are listed first and also appear on Today and Review. Reorder the modules with Edit.")
+            }
+            Section {
+                ForEach(ModuleID.allCases.filter { !$0.available }) { id in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(id.title)
+                        Text("Not in this version").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(id.title), not in this version")
+                }
+            } footer: {
+                Text("Training, Sermon Studio, and Notes & Ideas stay off until they are part of Command.")
+            }
+        }
+        .commandScreen()
+        .navigationTitle("Workspace settings")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { EditButton() }
+    }
+
+    private func store() {
+        ModuleStore.save(layout)
+        workspace.now = .now
+    }
+}
+
 struct ProjectsHome: View {
     @Environment(\.records) private var data
     @Environment(Workspace.self) private var workspace
@@ -33,8 +155,6 @@ struct ProjectsHome: View {
             }
             Section {
                 NavigationLink { TaskLibrary() } label: { Label("All tasks", systemImage: "checklist") }
-                NavigationLink { GoalLibrary() } label: { Label("Goals", systemImage: "scope") }
-                NavigationLink { RoutineList() } label: { Label("Routines", systemImage: "repeat") }
             }
         }
         .commandScreen()

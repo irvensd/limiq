@@ -386,7 +386,28 @@ struct CommandSnapshot: Codable {
     struct BlockItem: Codable {
         var title: String; var start: Date; var end: Date; var protected: Bool; var area: UUID?
     }
+    struct RoutineItem: Codable {
+        var source: UUID; var title: String; var area: UUID?; var cadence: String; var weekdays: Int; var steps: [StepItem]
+    }
+    struct RoutineLogItem: Codable {
+        var routine: UUID; var day: Date; var doneIDs: [UUID]; var finished: Date?
+    }
+    struct InboxRecord: Codable {
+        var source: UUID; var text: String; var created: Date; var kind: String; var archived: Bool; var area: UUID?
+    }
+    struct FocusRecord: Codable {
+        var source: UUID; var start: Date; var end: Date; var subject: String; var task: UUID?; var area: UUID?
+    }
+    struct PlanRecord: Codable {
+        var source: UUID; var day: Date; var taskIDs: [UUID]
+    }
     var areas: [Area]; var projects: [ProjectItem]; var goals: [GoalItem]; var tasks: [TaskRecord]; var blocks: [BlockItem]
+    var routines: [RoutineItem]; var routineLogs: [RoutineLogItem]; var inbox: [InboxRecord]
+    var sessions: [FocusRecord]; var plans: [PlanRecord]
+
+    enum CodingKeys: String, CodingKey {
+        case areas, projects, goals, tasks, blocks, routines, routineLogs, inbox, sessions, plans
+    }
 
     init(_ data: Records) {
         areas = data.areas.map {
@@ -407,12 +428,53 @@ struct CommandSnapshot: Codable {
                        shelved: $0.shelved, delegatedTo: $0.delegatedTo)
         }
         blocks = data.blocks.map { BlockItem(title: $0.title, start: $0.start, end: $0.end, protected: $0.protected, area: $0.area?.id) }
+        routines = data.routines.map {
+            RoutineItem(source: $0.id, title: $0.title, area: $0.area?.id, cadence: $0.cadence.rawValue, weekdays: $0.weekdays, steps: $0.steps)
+        }
+        routineLogs = data.logs.map { RoutineLogItem(routine: $0.routineID, day: $0.day, doneIDs: $0.doneIDs, finished: $0.finished) }
+        inbox = data.inbox.map {
+            InboxRecord(source: $0.id, text: $0.text, created: $0.created, kind: $0.kind.rawValue, archived: $0.archived, area: $0.area?.id)
+        }
+        sessions = data.sessions.map {
+            FocusRecord(source: $0.id, start: $0.start, end: $0.end, subject: $0.subject, task: $0.taskID, area: $0.area?.id)
+        }
+        plans = data.plans.map { PlanRecord(source: $0.id, day: $0.day, taskIDs: $0.taskIDs) }
+    }
+
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        areas = try box.decodeIfPresent([Area].self, forKey: .areas) ?? []
+        projects = try box.decodeIfPresent([ProjectItem].self, forKey: .projects) ?? []
+        goals = try box.decodeIfPresent([GoalItem].self, forKey: .goals) ?? []
+        tasks = try box.decodeIfPresent([TaskRecord].self, forKey: .tasks) ?? []
+        blocks = try box.decodeIfPresent([BlockItem].self, forKey: .blocks) ?? []
+        routines = try box.decodeIfPresent([RoutineItem].self, forKey: .routines) ?? []
+        routineLogs = try box.decodeIfPresent([RoutineLogItem].self, forKey: .routineLogs) ?? []
+        inbox = try box.decodeIfPresent([InboxRecord].self, forKey: .inbox) ?? []
+        sessions = try box.decodeIfPresent([FocusRecord].self, forKey: .sessions) ?? []
+        plans = try box.decodeIfPresent([PlanRecord].self, forKey: .plans) ?? []
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(areas, forKey: .areas)
+        try box.encode(projects, forKey: .projects)
+        try box.encode(goals, forKey: .goals)
+        try box.encode(tasks, forKey: .tasks)
+        try box.encode(blocks, forKey: .blocks)
+        try box.encode(routines, forKey: .routines)
+        try box.encode(routineLogs, forKey: .routineLogs)
+        try box.encode(inbox, forKey: .inbox)
+        try box.encode(sessions, forKey: .sessions)
+        try box.encode(plans, forKey: .plans)
     }
 
     func insert(into context: ModelContext) {
         var areasBySource: [UUID: LifeArea] = [:]
         var projectsBySource: [UUID: Project] = [:]
         var goalsBySource: [UUID: Goal] = [:]
+        var tasksBySource: [UUID: TaskItem] = [:]
+        var routinesBySource: [UUID: Routine] = [:]
         for item in areas {
             let area = LifeArea(item.name, item.symbol, item.colorIndex, position: item.position)
             area.archived = item.archived
@@ -456,11 +518,46 @@ struct CommandSnapshot: Codable {
             task.shelved = item.shelved
             task.delegatedTo = item.delegatedTo
             context.insert(task)
+            tasksBySource[item.source] = task
         }
         for item in blocks {
             let block = ScheduleBlock(item.title, start: item.start, end: item.end, area: item.area.flatMap { areasBySource[$0] })
             block.protected = item.protected
             context.insert(block)
+        }
+        for item in routines {
+            let routine = Routine(item.title, area: item.area.flatMap { areasBySource[$0] })
+            routine.cadence = Cadence(rawValue: item.cadence) ?? .daily
+            routine.weekdays = item.weekdays
+            routine.steps = item.steps
+            context.insert(routine)
+            routinesBySource[item.source] = routine
+        }
+        for item in routineLogs {
+            guard let routine = routinesBySource[item.routine] else { continue }
+            let log = RoutineLog(routineID: routine.id, day: item.day)
+            log.doneIDs = item.doneIDs
+            log.finished = item.finished
+            context.insert(log)
+        }
+        for item in inbox {
+            let entry = InboxItem(item.text, kind: CaptureKind(rawValue: item.kind) ?? .idea)
+            entry.created = item.created
+            entry.archived = item.archived
+            entry.area = item.area.flatMap { areasBySource[$0] }
+            context.insert(entry)
+        }
+        for item in sessions {
+            let session = FocusSession(start: item.start, end: item.end, subject: item.subject, area: item.area.flatMap { areasBySource[$0] })
+            session.taskID = item.task.flatMap { tasksBySource[$0]?.id }
+            context.insert(session)
+        }
+        for item in plans {
+            let ids = item.taskIDs.compactMap { tasksBySource[$0]?.id }
+            if !item.taskIDs.isEmpty && ids.isEmpty { continue }
+            let plan = DailyPlan(day: item.day)
+            plan.taskIDs = ids
+            context.insert(plan)
         }
     }
 }

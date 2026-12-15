@@ -27,6 +27,13 @@ import XCTest
         app.launch()
     }
 
+    private func openProjects() {
+        app.tabBars.buttons["Workspace"].tap()
+        let module = app.buttons["openModule projects"]
+        XCTAssertTrue(module.waitForExistence(timeout: 8))
+        module.tap()
+    }
+
     func testCreateEditAndPersist() {
         create("Draft talk")
         app.buttons["openTask Draft talk"].tap()
@@ -100,7 +107,7 @@ import XCTest
     }
 
     func testCreateAreaProjectAndTaskPersists() {
-        app.tabBars.buttons["Projects"].tap()
+        openProjects()
         let add = app.buttons["newProject"]
         XCTAssertTrue(add.waitForExistence(timeout: 8))
         add.tap()
@@ -139,7 +146,7 @@ import XCTest
         app.buttons["filterSomeday"].tap()
         XCTAssertTrue(app.staticTexts["Client relaunch"].waitForExistence(timeout: 5))
         relaunch()
-        app.tabBars.buttons["Projects"].tap()
+        openProjects()
         XCTAssertTrue(app.staticTexts["Client relaunch"].waitForExistence(timeout: 8))
         app.buttons["projectFilter"].tap()
         app.buttons["filterActive"].tap()
@@ -158,12 +165,50 @@ import XCTest
         XCTAssertTrue(detail.waitForExistence(timeout: 5))
         detail.tap()
         XCTAssertTrue(app.navigationBars["More detail"].waitForExistence(timeout: 5))
-        app.tabBars.buttons["Capture"].tap()
-        XCTAssertTrue(app.textFields["captureText"].waitForExistence(timeout: 5))
-        app.tabBars.buttons["Projects"].tap()
+        app.tabBars.buttons["Workspace"].tap()
+        XCTAssertTrue(app.buttons["openModule projects"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["openModule goals"].exists)
+        XCTAssertTrue(app.buttons["openModule routines"].exists)
+        XCTAssertFalse(app.buttons["openModule training"].exists)
+        app.buttons["openModule projects"].tap()
         XCTAssertTrue(app.buttons["newProject"].waitForExistence(timeout: 5))
         app.tabBars.buttons["Today"].tap()
         XCTAssertTrue(app.buttons["planMyDay"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Capture"].tap()
+        XCTAssertTrue(app.textFields["captureText"].waitForExistence(timeout: 5))
+    }
+
+    func testWorkspaceModuleSettingsPersist() {
+        app.tabBars.buttons["Workspace"].tap()
+        XCTAssertTrue(app.buttons["openModule goals"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["openModule sermon"].exists)
+        app.buttons["workspaceSettings"].tap()
+        let goals = app.switches["moduleEnabled goals"]
+        XCTAssertTrue(goals.waitForExistence(timeout: 5))
+        goals.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        if goals.value as? String != "0" { goals.tap() }
+        XCTAssertEqual(goals.value as? String, "0")
+        let pin = app.switches["modulePinned projects"]
+        XCTAssertTrue(pin.waitForExistence(timeout: 5))
+        pin.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        if pin.value as? String != "1" { pin.tap() }
+        XCTAssertEqual(pin.value as? String, "1")
+        relaunch()
+        app.tabBars.buttons["Workspace"].tap()
+        XCTAssertTrue(app.staticTexts["Pinned"].waitForExistence(timeout: 8))
+        app.tabBars.buttons["Today"].tap()
+        let pinned = app.descendants(matching: .any)["pinnedModule projects"]
+        if !pinned.waitForExistence(timeout: 3) { app.swipeUp() }
+        XCTAssertTrue(pinned.waitForExistence(timeout: 5))
+        app.tabBars.buttons["Workspace"].tap()
+        XCTAssertTrue(app.buttons["openModule projects"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["openModule goals"].exists)
+        XCTAssertTrue(app.buttons["openModule routines"].exists)
+        XCTAssertFalse(app.staticTexts["Training, not in this version"].exists)
+        app.buttons["workspaceSettings"].tap()
+        let later = app.staticTexts["Training, not in this version"]
+        if !later.waitForExistence(timeout: 2) { app.swipeUp() }
+        XCTAssertTrue(later.waitForExistence(timeout: 5))
     }
 
     func testEditAvailabilityPersists() {

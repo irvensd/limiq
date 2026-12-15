@@ -96,8 +96,8 @@ struct CommandTabs: View {
             Tab("Today", systemImage: "sun.max.fill", value: 0) {
                 NavigationStack { TodayView(tab: $tab) }
             }
-            Tab("Projects", systemImage: "folder.fill", value: 1) {
-                NavigationStack { ProjectsHome() }
+            Tab("Workspace", systemImage: "square.grid.2x2.fill", value: 1) {
+                NavigationStack { WorkspaceHome() }
             }
             Tab("Capture", systemImage: "plus.circle.fill", value: 2) {
                 NavigationStack { CaptureView() }

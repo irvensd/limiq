@@ -98,6 +98,14 @@ struct ReviewView: View {
                 }
                 NavigationLink("Plan the unfinished work") { WeeklyPlanView(report: report) }
             } header: { Text("What needs attention next?") }
+            let pins = ModuleBridge.cards(data, pinnedOnly: true)
+            if !pins.isEmpty {
+                Section("Workspace") {
+                    ForEach(pins) { card in
+                        Label("\(card.title) · \(card.status)", systemImage: card.symbol)
+                    }
+                }
+            }
             Section {
                 NavigationLink("More detail") { ReviewDetail(report: report, week: week) }
                     .accessibilityIdentifier("moreDetail")

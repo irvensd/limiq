@@ -517,3 +517,160 @@ enum Routines {
         return Set(entry.doneIDs).isSuperset(of: routine.steps.map(\.id))
     }
 }
+
+enum ModuleID: String, Codable, CaseIterable, Identifiable {
+    case projects, training, sermon, goals, routines, notes
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .projects: "Projects"
+        case .training: "Training"
+        case .sermon: "Sermon Studio"
+        case .goals: "Goals"
+        case .routines: "Routines"
+        case .notes: "Notes & Ideas"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .projects: "folder.fill"
+        case .training: "dumbbell.fill"
+        case .sermon: "book.closed.fill"
+        case .goals: "scope"
+        case .routines: "repeat"
+        case .notes: "note.text"
+        }
+    }
+    var summary: String {
+        switch self {
+        case .projects: "Tasks, milestones, and notes for one outcome."
+        case .training: "Programs, sessions, and personal records."
+        case .sermon: "Ideas, outlines, and delivery."
+        case .goals: "A number you measure over time."
+        case .routines: "A checklist that repeats."
+        case .notes: "Notes and ideas held until you file them."
+        }
+    }
+    /// Training, Sermon Studio, and Notes stay unavailable until those modules exist.
+    var available: Bool { self == .projects || self == .goals || self == .routines }
+}
+
+struct ModuleLayout: Codable, Equatable {
+    struct Item: Codable, Equatable, Identifiable {
+        var id: ModuleID
+        var enabled: Bool
+        var pinned: Bool
+    }
+
+    var items: [Item]
+
+    static var standard: Self {
+        Self(items: ModuleID.allCases.map { Item(id: $0, enabled: $0.available, pinned: false) })
+    }
+
+    var pinned: [Item] { items.filter { $0.pinned && $0.enabled && $0.id.available } }
+    var listed: [Item] { items.filter { $0.enabled && $0.id.available && !$0.pinned } }
+
+    func normalized() -> Self {
+        var seen = Set<ModuleID>()
+        var kept: [Item] = []
+        for item in items where seen.insert(item.id).inserted {
+            var copy = item
+            if !item.id.available {
+                copy.enabled = false
+                copy.pinned = false
+            } else if !copy.enabled {
+                copy.pinned = false
+            }
+            kept.append(copy)
+        }
+        for id in ModuleID.allCases where !seen.contains(id) {
+            kept.append(Item(id: id, enabled: id.available, pinned: false))
+        }
+        return Self(items: kept)
+    }
+
+    func setting(_ id: ModuleID, enabled: Bool, pinned: Bool) -> Self {
+        var copy = self
+        guard let index = copy.items.firstIndex(where: { $0.id == id }) else { return normalized() }
+        copy.items[index].enabled = enabled
+        copy.items[index].pinned = pinned && enabled
+        return copy.normalized()
+    }
+
+    func movingAvailable(from offsets: IndexSet, toOffset offset: Int) -> Self {
+        var available = items.filter { $0.id.available }
+        let hidden = items.filter { !$0.id.available }
+        available.move(fromOffsets: offsets, toOffset: offset)
+        return Self(items: available + hidden).normalized()
+    }
+}
+
+enum ModuleStore {
+    static func load(_ defaults: UserDefaults = .standard) -> ModuleLayout {
+        guard let data = defaults.data(forKey: key),
+              let layout = try? JSONDecoder().decode(ModuleLayout.self, from: data) else { return .standard }
+        return layout.normalized()
+    }
+
+    static func save(_ layout: ModuleLayout, _ defaults: UserDefaults = .standard) {
+        guard let data = try? JSONEncoder().encode(layout.normalized()) else { return }
+        defaults.set(data, forKey: key)
+    }
+
+    private static var key: String { "moduleLayout.\(AppLaunch.storeName)" }
+}
+
+struct ModuleCard: Identifiable, Equatable {
+    var id: ModuleID
+    var title: String
+    var symbol: String
+    var status: String
+}
+
+struct ModuleSignal: Equatable {
+    var module: ModuleID
+    var taskIDs: [UUID]
+    var blockIDs: [UUID]
+}
+
+enum ModuleBridge {
+    static func cards(_ data: Records, pinnedOnly: Bool, layout: ModuleLayout = ModuleStore.load()) -> [ModuleCard] {
+        let rows = pinnedOnly ? layout.pinned : layout.pinned + layout.listed
+        return rows.map { ModuleCard(id: $0.id, title: $0.id.title, symbol: $0.id.symbol, status: status($0.id, data)) }
+    }
+
+    static func signals(_ data: Records, layout: ModuleLayout = .standard) -> [ModuleSignal] {
+        (layout.pinned + layout.listed).map { item in
+            switch item.id {
+            case .projects:
+                ModuleSignal(module: .projects, taskIDs: data.tasks.filter { $0.project != nil && $0.open }.map(\.id), blockIDs: [])
+            case .goals:
+                ModuleSignal(module: .goals, taskIDs: data.tasks.filter { $0.goal != nil && $0.open }.map(\.id), blockIDs: [])
+            case .routines, .training, .sermon, .notes:
+                ModuleSignal(module: item.id, taskIDs: [], blockIDs: [])
+            }
+        }
+    }
+
+    static func merged<T: Hashable>(_ values: [T]) -> [T] {
+        var seen = Set<T>()
+        return values.filter { seen.insert($0).inserted }
+    }
+
+    private static func status(_ id: ModuleID, _ data: Records) -> String {
+        switch id {
+        case .projects:
+            let count = data.projects.filter { $0.status == .active }.count
+            return count == 0 ? "No active projects" : "\(count) active"
+        case .goals:
+            let count = data.activeGoals.count
+            return count == 0 ? "No goals yet" : "\(count) active"
+        case .routines:
+            let count = data.routines.filter { Routines.occurs($0, on: data.now) }.count
+            return count == 0 ? "None scheduled today" : "\(count) today"
+        case .training, .sermon, .notes:
+            return "Not in this version"
+        }
+    }
+}

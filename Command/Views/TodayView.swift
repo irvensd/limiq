@@ -18,39 +18,24 @@ struct TodayView: View {
         let brief = Briefing(data)
         let routines = data.routines.filter { Routines.occurs($0, on: data.now) }
         List {
-            VStack(alignment: .leading, spacing: 10) {
-                Button { showBriefing = true } label: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "sparkles").foregroundStyle(Color.command)
-                            Text("Daily briefing").font(.headline)
-                            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
-                        }
-                        Text(summary(brief)).font(.subheadline).foregroundStyle(.primary.opacity(0.74))
-                            .multilineTextAlignment(.leading).lineLimit(2)
-                    }
-                    .padding(.leading, 14).padding(.vertical, 12)
-                    .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-                    .background { BriefingArt().opacity(size.isAccessibilitySize ? 0.22 : 1) }
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            Button { showBriefing = true } label: { hero(brief) }
+                .buttonStyle(.plain)
+                .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 0, trailing: 20))
+                .listRowSeparator(.hidden)
+            HStack(spacing: 14) {
+                Button { workspace.editor = .dayPlan } label: {
+                    Label("Plan my day", systemImage: "list.bullet.clipboard")
                 }
-                HStack(spacing: 14) {
-                    Button { workspace.editor = .dayPlan } label: {
-                        Label("Plan my day", systemImage: "list.bullet.clipboard")
-                    }
-                    .accessibilityIdentifier("planMyDay")
-                    if brief.load.conflicts > 0 || brief.load.overloaded {
-                        Button { showCapacity = true } label: {
-                            Label(pressure(brief.load), systemImage: "exclamationmark.triangle")
-                                .foregroundStyle(.orange)
-                        }
+                .accessibilityIdentifier("planMyDay")
+                if brief.load.conflicts > 0 || brief.load.overloaded {
+                    Button { showCapacity = true } label: {
+                        Label(pressure(brief.load), systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.orange)
                     }
                 }
-                .font(.subheadline.weight(.semibold))
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .font(.subheadline.weight(.semibold))
             .buttonStyle(.plain)
-            .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 0, trailing: 20))
             .listRowSeparator(.hidden)
 
             if let running = data.running {
@@ -65,6 +50,27 @@ struct TodayView: View {
                 .accessibilityHint("Opens the focus timer")
             }
 
+            shortcutRow(brief)
+
+            let pins = ModuleBridge.cards(data, pinnedOnly: true)
+            if !pins.isEmpty {
+                Section {
+                    ForEach(pins) { card in
+                        NavigationLink { ModuleScreen(id: card.id) } label: {
+                            Label {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(card.title).font(.subheadline.weight(.semibold))
+                                    Text(card.status).font(.caption).foregroundStyle(.secondary)
+                                }
+                            } icon: {
+                                Image(systemName: card.symbol).foregroundStyle(Color.command)
+                            }
+                        }
+                        .accessibilityIdentifier("pinnedModule \(card.id.rawValue)")
+                    }
+                }
+            }
+
             DashboardHeader("Top priorities", expanded: $priorities) {
                 Button("View all") { showLibrary = true }
                     .accessibilityIdentifier("viewAllTasks")
@@ -76,16 +82,21 @@ struct TodayView: View {
                 }
                 ForEach(brief.priorities) { task in TaskRow(task: task) }
             }
-            todayStats(brief)
             if !brief.next.isEmpty {
-            DashboardHeader("Up next", expanded: $schedule) {
+            DashboardHeader("Today’s agenda", expanded: $schedule) {
                 Button("See plan") {
                     workspace.calendar.selectedDay = data.now.day
                     tab = 3
                 }
             }
             if schedule {
-                ForEach(brief.next.prefix(3)) { event in TimelineRow(event: event) }
+                ForEach(brief.next.prefix(3)) { event in
+                    TimelineRow(event: event)
+                        .padding(.horizontal, 10)
+                        .background((event.block?.area?.tint ?? Color.command).opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
+                        .listRowSeparator(.hidden)
+                }
             }
             }
             if !routines.isEmpty {
@@ -112,18 +123,22 @@ struct TodayView: View {
                 ForEach(brief.pinned) { goal in GoalRow(goal: goal) }
             }
             }
+            weekStrip()
         }
         .listStyle(.plain)
         .commandScreen()
         .toolbar(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .top, spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Today").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                    Text(todayLine)
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(data.now.formatted(.dateTime.weekday(.wide)))
                         .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                    Text(data.now.formatted(.dateTime.month(.abbreviated).day()))
+                        .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                    Text(greeting).font(.title3.bold()).lineLimit(2).minimumScaleFactor(0.8)
+                    Text(summary(brief)).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
-                Spacer()
+                Spacer(minLength: 8)
                 Button { workspace.editor = .settings } label: {
                     Label("Settings", systemImage: "ellipsis").font(.title3.bold()).foregroundStyle(.primary)
                         .frame(width: 44, height: 44).background(Color(.secondarySystemBackground), in: Circle())
@@ -143,10 +158,11 @@ struct TodayView: View {
         .navigationDestination(isPresented: $showCapacity) { DayCapacityView() }
     }
 
-    private var todayLine: String {
-        let date = data.now.formatted(.dateTime.weekday(.wide).month(.wide).day())
+    private var greeting: String {
+        let hour = Calendar.current.component(.hour, from: data.now)
+        let hello = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening"
         let name = UserDefaults.standard.string(forKey: "displayName")?.trimmed ?? ""
-        return name.isEmpty ? date : "\(name) · \(date)"
+        return name.isEmpty ? hello : "\(hello), \(name)."
     }
 
     private func summary(_ brief: Briefing) -> String {
@@ -162,56 +178,121 @@ struct TodayView: View {
         return load.overloaded ? "Overloaded" : "Commitments overlap"
     }
 
-    private func todayStats(_ brief: Briefing) -> some View {
-        let columns = size.isAccessibilitySize ? 1 : 2
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 12) {
+    private func hero(_ brief: Briefing) -> some View {
+        let rate = Metrics.fraction(Double(brief.done.count), Double(brief.total))
+        return HStack(spacing: 16) {
+            ZStack {
+                Ring(value: rate, color: .command, width: 8)
+                VStack(spacing: 0) {
+                    Text(rate, format: .percent.precision(.fractionLength(0))).font(.headline.bold())
+                    Text("Today").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 84, height: 84)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 7) {
+                Label("\(brief.done.count) of \(brief.total) tasks", systemImage: "checkmark.circle")
+                Label(Metrics.duration(brief.focus) + " focus", systemImage: "timer")
+                Label(Metrics.duration(brief.load.available) + " available", systemImage: "calendar")
+            }
+            .font(.subheadline.weight(.medium))
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, minHeight: 128, alignment: .leading)
+        .background {
+            BriefingArt().opacity(size.isAccessibilitySize ? 0.28 : 1)
+            LinearGradient(colors: [Color(.systemBackground).opacity(0.94), Color(.systemBackground).opacity(0.72), Color(.systemBackground).opacity(0.2)],
+                           startPoint: .leading, endPoint: .trailing)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Daily progress \(Int(rate * 100)) percent. \(brief.done.count) of \(brief.total) tasks. \(Metrics.duration(brief.focus)) focus. \(Metrics.duration(brief.load.available)) available.")
+        .accessibilityHint("Opens the daily briefing")
+    }
+
+    private func shortcutRow(_ brief: Briefing) -> some View {
+        let taskRate = Metrics.fraction(Double(brief.done.count), Double(brief.total))
+        let focusRate = Metrics.fraction(Double(brief.focus), Double(max(target, 1)))
+        let openRate = Metrics.fraction(Double(brief.load.available), Double(max(brief.load.workable, 1)))
+        let columns = size.isAccessibilitySize ? 1 : 3
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
             Button { showLibrary = true } label: {
-                Stat(title: "Tasks", value: "\(brief.done.count)/\(brief.total)", symbol: "checkmark",
-                     progress: Metrics.fraction(Double(brief.done.count), Double(brief.total)), color: .command)
+                TodayCard(title: "Priorities", detail: brief.priorities.isEmpty ? "Clear" : "\(brief.priorities.count) today",
+                          symbol: "checklist", tint: .command, progress: taskRate)
             }
             .accessibilityHint("Opens the task list")
+            Button { workspace.editor = .focus() } label: {
+                TodayCard(title: data.running == nil ? "Focus" : "Focusing", detail: Metrics.duration(brief.focus),
+                          symbol: "timer", tint: .teal, progress: focusRate)
+            }
+            .accessibilityHint("Opens the focus timer")
             Button { showCapacity = true } label: {
-                Stat(title: "Open time", value: Metrics.duration(brief.load.available), symbol: "clock",
-                     progress: Metrics.fraction(Double(brief.load.available), Double(max(1, brief.load.workable))), color: .orange)
+                TodayCard(title: "Open time", detail: Metrics.duration(brief.load.available),
+                          symbol: "clock", tint: .orange, progress: openRate)
             }
             .accessibilityIdentifier("openTime")
             .accessibilityHint("Shows how open time is calculated")
-            Button { workspace.editor = .focus() } label: {
-                Stat(title: data.running == nil ? "Focus" : "Focusing", value: Metrics.duration(brief.focus),
-                     symbol: "timer", progress: Metrics.fraction(Double(brief.focus), Double(target)), color: .teal)
-            }
-            .accessibilityHint("Opens the focus timer")
-            Button { tab = 4 } label: {
-                Stat(title: "Goals", value: brief.strategy.formatted(.percent.precision(.fractionLength(0))),
-                     symbol: "scope", progress: brief.strategy, color: .purple)
-            }
-            .accessibilityHint("Opens the weekly review")
         }
         .buttonStyle(.plain)
-        .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 4, trailing: 20))
+        .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
         .listRowSeparator(.hidden)
+    }
+
+    private func weekStrip() -> some View {
+        let report = WeeklyReport(data, week: data.now.week)
+        let open = report.unfinished.count + report.overdue.count
+        let rate = Metrics.fraction(Double(report.completed.count), Double(report.completed.count + open))
+        let span = data.now.week
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("This week").font(.subheadline.bold())
+                Text(span.start..<span.end.addingTimeInterval(-1), format: .interval.month(.abbreviated).day())
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            ZStack {
+                Ring(value: rate, color: .command, width: 4)
+                Text(rate, format: .percent.precision(.fractionLength(0))).font(.caption2.bold())
+            }
+            .frame(width: 36, height: 36)
+            .accessibilityHidden(true)
+            Label("\(report.completed.count)/\(report.completed.count + open)", systemImage: "checkmark")
+                .font(.caption.weight(.medium))
+                .labelStyle(.titleAndIcon)
+            Label(Metrics.duration(report.actual), systemImage: "timer")
+                .font(.caption.weight(.medium))
+        }
+        .padding(14)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .listRowInsets(EdgeInsets(top: 12, leading: 20, bottom: 8, trailing: 20))
+        .listRowSeparator(.hidden)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("This week. \(report.completed.count) of \(report.completed.count + open) tasks finished. \(Metrics.duration(report.actual)) focus.")
     }
 }
 
-private struct Stat: View {
+private struct TodayCard: View {
     let title: String
-    let value: String
+    let detail: String
     let symbol: String
+    let tint: Color
     let progress: Double
-    let color: Color
     var body: some View {
-        HStack(spacing: 10) {
-            ZStack {
-                Ring(value: progress, color: color, width: 3.5)
-                Image(systemName: symbol).font(.footnote.bold()).foregroundStyle(color)
-            }.frame(width: 33, height: 33).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(value).font(.subheadline.bold()).monospacedDigit().minimumScaleFactor(0.75)
-                Text(title).font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(tint)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.tertiary)
             }
+            Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+            Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            ProgressView(value: progress).tint(tint)
         }
-        .frame(maxWidth: .infinity, minHeight: 44)
-        .contentShape(Rectangle()).accessibilityElement(children: .combine)
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 104, alignment: .leading)
+        .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 

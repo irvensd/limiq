@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7 — Workspace
+
+The Projects tab is now Workspace. Projects, Goals, and Routines open from there. Training, Sermon Studio, and Notes & Ideas are recorded in the catalog and stay off. No new SwiftData models were added.
+
+- Modules can be shown, hidden, reordered, and pinned. The choice is stored per store in UserDefaults. Pins also appear on Today and Review.
+- A task that belongs to both a project and a goal is still one task. Module signals can mention it twice. A merged list keeps it once.
+- Backup files now include routines, routine logs, inbox items, focus sessions, and saved daily plans. Relationships are remapped onto the copied records. A plan whose tasks are missing from the file is skipped so it cannot blank a day. Files written before this version still import.
+
+The proposed Training, Sermon Studio, and Notes models are in `MODULES.md`. They are not implemented.
+
 ## 1.6 — Personal beta
 
 Stabilization release. The five tabs, SwiftData models, and on-device store are unchanged. Command still works offline, with no account, paid API, or hosted backend.

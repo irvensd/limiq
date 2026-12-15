@@ -12,6 +12,16 @@ struct Records {
     var plans: [DailyPlan] = []
     var routines: [Routine] = []
     var logs: [RoutineLog] = []
+    var programs: [TrainingProgram] = []
+    var exercises: [Exercise] = []
+    var workouts: [WorkoutSession] = []
+    var sets: [WorkoutSet] = []
+    var marks: [PersonalRecord] = []
+    var sermons: [Sermon] = []
+    var scriptures: [ScriptureReference] = []
+    var outlines: [OutlineSection] = []
+    var research: [ResearchNote] = []
+    var deliveries: [SermonDelivery] = []
     var events: [Commitment] = []
     var now = Date()
 
@@ -34,6 +44,10 @@ struct Records {
         }
         if let running {
             requests.insert(AlertRequest(id: "focus", title: "Focus complete · \(running.subject)", date: running.end), at: 0)
+        }
+        for program in programs {
+            guard let when = TrainingPlan.nextStart(program, after: now), when > now else { continue }
+            requests.append(AlertRequest(id: "training.\(program.id.uuidString)", title: program.name, date: when))
         }
         return requests
     }
@@ -304,6 +318,54 @@ enum Editor: Identifiable {
         if !save(close: true) { converted.remove(item.id) }
     }
 
+    func fileResearch(_ item: InboxItem, sermon: Sermon) {
+        guard claim(item) else { return }
+        context.insert(ResearchNote(sermonID: sermon.id, text: item.text))
+        context.delete(item)
+        if !save(close: true) { converted.remove(item.id) }
+    }
+
+    @discardableResult func logWorkout(_ program: TrainingProgram) -> WorkoutSession {
+        let start = Date()
+        let end = start.addingTimeInterval(3600)
+        let session = WorkoutSession(program.name, start: start, end: end, programID: program.id)
+        context.insert(session)
+        for slot in program.slots {
+            for _ in 0..<max(1, slot.sets) {
+                context.insert(WorkoutSet(sessionID: session.id, exerciseID: slot.exerciseID, reps: slot.reps))
+            }
+        }
+        let block = ScheduleBlock(program.name, start: start, end: end, area: program.area)
+        context.insert(block)
+        session.blockID = block.id
+        save()
+        return session
+    }
+
+    func addPreparationTask(to sermon: Sermon) {
+        let task = TaskItem("Prepare \(sermon.title)", area: sermon.area)
+        context.insert(task)
+        sermon.taskIDs.append(task.id)
+        save()
+    }
+
+    func placeOnPlan(_ sermon: Sermon, delivery: SermonDelivery) {
+        let start = delivery.date
+        let block = ScheduleBlock(sermon.title, start: start, end: start.addingTimeInterval(45 * 60), area: sermon.area)
+        context.insert(block)
+        delivery.blockID = block.id
+        if sermon.stage != .delivered { sermon.stage = .ready }
+        save()
+    }
+
+    func deleteSermon(_ sermon: Sermon, in data: Records) {
+        for item in data.scriptures where item.sermonID == sermon.id { context.delete(item) }
+        for item in data.outlines where item.sermonID == sermon.id { context.delete(item) }
+        for item in data.research where item.sermonID == sermon.id { context.delete(item) }
+        for item in data.deliveries where item.sermonID == sermon.id { context.delete(item) }
+        remove(sermon)
+    }
+
     func exportData(_ data: Records) throws -> Data {
         try JSONEncoder().encode(CommandSnapshot(data))
     }
@@ -401,12 +463,50 @@ struct CommandSnapshot: Codable {
     struct PlanRecord: Codable {
         var source: UUID; var day: Date; var taskIDs: [UUID]
     }
+    struct ExerciseRecord: Codable {
+        var source: UUID; var name: String; var notes: String; var unit: String
+    }
+    struct ProgramRecord: Codable {
+        var source: UUID; var name: String; var goal: String; var weekdays: Int; var startMinutes: Int
+        var area: UUID?; var slots: [ExerciseSlot]
+    }
+    struct WorkoutRecord: Codable {
+        var source: UUID; var title: String; var start: Date; var end: Date
+        var program: UUID?; var task: UUID?
+    }
+    struct SetRecord: Codable {
+        var session: UUID; var exercise: UUID; var weight: Double; var reps: Int; var completed: Bool
+    }
+    struct MarkRecord: Codable {
+        var exercise: UUID; var value: Double; var session: UUID
+    }
+    struct SermonRecord: Codable {
+        var source: UUID; var title: String; var scripture: String; var stage: String
+        var area: UUID?; var taskIDs: [UUID]; var manuscript: String
+    }
+    struct ScriptureRecord: Codable {
+        var sermon: UUID; var reference: String; var note: String
+    }
+    struct OutlineRecord: Codable {
+        var sermon: UUID; var order: Int; var heading: String; var body: String
+    }
+    struct ResearchRecord: Codable {
+        var sermon: UUID; var text: String
+    }
+    struct DeliveryRecord: Codable {
+        var sermon: UUID; var date: Date; var place: String; var recording: String
+    }
     var areas: [Area]; var projects: [ProjectItem]; var goals: [GoalItem]; var tasks: [TaskRecord]; var blocks: [BlockItem]
     var routines: [RoutineItem]; var routineLogs: [RoutineLogItem]; var inbox: [InboxRecord]
     var sessions: [FocusRecord]; var plans: [PlanRecord]
+    var exercises: [ExerciseRecord]; var programs: [ProgramRecord]; var workouts: [WorkoutRecord]
+    var workoutSets: [SetRecord]; var marks: [MarkRecord]
+    var sermons: [SermonRecord]; var scriptures: [ScriptureRecord]; var outlines: [OutlineRecord]
+    var research: [ResearchRecord]; var deliveries: [DeliveryRecord]
 
     enum CodingKeys: String, CodingKey {
         case areas, projects, goals, tasks, blocks, routines, routineLogs, inbox, sessions, plans
+        case exercises, programs, workouts, workoutSets, marks, sermons, scriptures, outlines, research, deliveries
     }
 
     init(_ data: Records) {
@@ -439,6 +539,26 @@ struct CommandSnapshot: Codable {
             FocusRecord(source: $0.id, start: $0.start, end: $0.end, subject: $0.subject, task: $0.taskID, area: $0.area?.id)
         }
         plans = data.plans.map { PlanRecord(source: $0.id, day: $0.day, taskIDs: $0.taskIDs) }
+        exercises = data.exercises.map { ExerciseRecord(source: $0.id, name: $0.name, notes: $0.notes, unit: $0.unit.rawValue) }
+        programs = data.programs.map {
+            ProgramRecord(source: $0.id, name: $0.name, goal: $0.goal, weekdays: $0.weekdays, startMinutes: $0.startMinutes,
+                          area: $0.area?.id, slots: $0.slots)
+        }
+        workouts = data.workouts.map {
+            WorkoutRecord(source: $0.id, title: $0.title, start: $0.start, end: $0.end, program: $0.programID, task: $0.taskID)
+        }
+        workoutSets = data.sets.map {
+            SetRecord(session: $0.sessionID, exercise: $0.exerciseID, weight: $0.weight, reps: $0.reps, completed: $0.completed)
+        }
+        marks = data.marks.map { MarkRecord(exercise: $0.exerciseID, value: $0.value, session: $0.sessionID) }
+        sermons = data.sermons.map {
+            SermonRecord(source: $0.id, title: $0.title, scripture: $0.scripture, stage: $0.stage.rawValue,
+                         area: $0.area?.id, taskIDs: $0.taskIDs, manuscript: $0.manuscript)
+        }
+        scriptures = data.scriptures.map { ScriptureRecord(sermon: $0.sermonID, reference: $0.reference, note: $0.note) }
+        outlines = data.outlines.map { OutlineRecord(sermon: $0.sermonID, order: $0.order, heading: $0.heading, body: $0.body) }
+        research = data.research.map { ResearchRecord(sermon: $0.sermonID, text: $0.text) }
+        deliveries = data.deliveries.map { DeliveryRecord(sermon: $0.sermonID, date: $0.date, place: $0.place, recording: $0.recording) }
     }
 
     init(from decoder: Decoder) throws {
@@ -453,6 +573,16 @@ struct CommandSnapshot: Codable {
         inbox = try box.decodeIfPresent([InboxRecord].self, forKey: .inbox) ?? []
         sessions = try box.decodeIfPresent([FocusRecord].self, forKey: .sessions) ?? []
         plans = try box.decodeIfPresent([PlanRecord].self, forKey: .plans) ?? []
+        exercises = try box.decodeIfPresent([ExerciseRecord].self, forKey: .exercises) ?? []
+        programs = try box.decodeIfPresent([ProgramRecord].self, forKey: .programs) ?? []
+        workouts = try box.decodeIfPresent([WorkoutRecord].self, forKey: .workouts) ?? []
+        workoutSets = try box.decodeIfPresent([SetRecord].self, forKey: .workoutSets) ?? []
+        marks = try box.decodeIfPresent([MarkRecord].self, forKey: .marks) ?? []
+        sermons = try box.decodeIfPresent([SermonRecord].self, forKey: .sermons) ?? []
+        scriptures = try box.decodeIfPresent([ScriptureRecord].self, forKey: .scriptures) ?? []
+        outlines = try box.decodeIfPresent([OutlineRecord].self, forKey: .outlines) ?? []
+        research = try box.decodeIfPresent([ResearchRecord].self, forKey: .research) ?? []
+        deliveries = try box.decodeIfPresent([DeliveryRecord].self, forKey: .deliveries) ?? []
     }
 
     func encode(to encoder: Encoder) throws {
@@ -467,6 +597,16 @@ struct CommandSnapshot: Codable {
         try box.encode(inbox, forKey: .inbox)
         try box.encode(sessions, forKey: .sessions)
         try box.encode(plans, forKey: .plans)
+        try box.encode(exercises, forKey: .exercises)
+        try box.encode(programs, forKey: .programs)
+        try box.encode(workouts, forKey: .workouts)
+        try box.encode(workoutSets, forKey: .workoutSets)
+        try box.encode(marks, forKey: .marks)
+        try box.encode(sermons, forKey: .sermons)
+        try box.encode(scriptures, forKey: .scriptures)
+        try box.encode(outlines, forKey: .outlines)
+        try box.encode(research, forKey: .research)
+        try box.encode(deliveries, forKey: .deliveries)
     }
 
     func insert(into context: ModelContext) {
@@ -558,6 +698,73 @@ struct CommandSnapshot: Codable {
             let plan = DailyPlan(day: item.day)
             plan.taskIDs = ids
             context.insert(plan)
+        }
+        var exercisesBySource: [UUID: Exercise] = [:]
+        var programsBySource: [UUID: TrainingProgram] = [:]
+        var workoutsBySource: [UUID: WorkoutSession] = [:]
+        var sermonsBySource: [UUID: Sermon] = [:]
+        for item in exercises {
+            let exercise = Exercise(item.name, unit: LoadUnit(rawValue: item.unit) ?? .pounds)
+            exercise.notes = item.notes
+            context.insert(exercise)
+            exercisesBySource[item.source] = exercise
+        }
+        for item in programs {
+            let program = TrainingProgram(item.name, area: item.area.flatMap { areasBySource[$0] })
+            program.goal = item.goal
+            program.weekdays = item.weekdays
+            program.startMinutes = item.startMinutes
+            program.slots = item.slots.compactMap { slot in
+                guard let exercise = exercisesBySource[slot.exerciseID] else { return nil }
+                return ExerciseSlot(id: slot.id, exerciseID: exercise.id, sets: slot.sets, reps: slot.reps)
+            }
+            context.insert(program)
+            programsBySource[item.source] = program
+        }
+        for item in workouts {
+            let session = WorkoutSession(item.title, start: item.start, end: item.end, programID: item.program.flatMap { programsBySource[$0]?.id })
+            session.taskID = item.task.flatMap { tasksBySource[$0]?.id }
+            context.insert(session)
+            workoutsBySource[item.source] = session
+        }
+        for item in workoutSets {
+            guard let session = workoutsBySource[item.session], let exercise = exercisesBySource[item.exercise] else { continue }
+            let set = WorkoutSet(sessionID: session.id, exerciseID: exercise.id, reps: item.reps)
+            set.weight = item.weight
+            set.completed = item.completed
+            context.insert(set)
+        }
+        for item in marks {
+            guard let exercise = exercisesBySource[item.exercise], let session = workoutsBySource[item.session] else { continue }
+            context.insert(PersonalRecord(exerciseID: exercise.id, value: item.value, sessionID: session.id))
+        }
+        for item in sermons {
+            let sermon = Sermon(item.title, area: item.area.flatMap { areasBySource[$0] })
+            sermon.scripture = item.scripture
+            sermon.stage = SermonStage(rawValue: item.stage) ?? .idea
+            sermon.manuscript = item.manuscript
+            sermon.taskIDs = item.taskIDs.compactMap { tasksBySource[$0]?.id }
+            context.insert(sermon)
+            sermonsBySource[item.source] = sermon
+        }
+        for item in scriptures {
+            guard let sermon = sermonsBySource[item.sermon] else { continue }
+            context.insert(ScriptureReference(sermonID: sermon.id, reference: item.reference, note: item.note))
+        }
+        for item in outlines {
+            guard let sermon = sermonsBySource[item.sermon] else { continue }
+            context.insert(OutlineSection(sermonID: sermon.id, order: item.order, heading: item.heading, body: item.body))
+        }
+        for item in research {
+            guard let sermon = sermonsBySource[item.sermon] else { continue }
+            context.insert(ResearchNote(sermonID: sermon.id, text: item.text))
+        }
+        for item in deliveries {
+            guard let sermon = sermonsBySource[item.sermon] else { continue }
+            let delivery = SermonDelivery(sermonID: sermon.id, date: item.date)
+            delivery.place = item.place
+            delivery.recording = item.recording
+            context.insert(delivery)
         }
     }
 }

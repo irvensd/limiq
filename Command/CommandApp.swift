@@ -27,7 +27,9 @@ struct CommandApp: App {
         do {
             let testID = ProcessInfo.processInfo.environment["COMMAND_UI_STORE"].flatMap(UUID.init(uuidString:))
             let schema = Schema([LifeArea.self, Project.self, TaskItem.self, Goal.self, ScheduleBlock.self,
-                                 FocusSession.self, InboxItem.self, DailyPlan.self, Routine.self, RoutineLog.self])
+                                 FocusSession.self, InboxItem.self, DailyPlan.self, Routine.self, RoutineLog.self,
+                                 Exercise.self, TrainingProgram.self, WorkoutSession.self, WorkoutSet.self, PersonalRecord.self,
+                                 Sermon.self, ScriptureReference.self, OutlineSection.self, ResearchNote.self, SermonDelivery.self])
             let name = testID.map { "UITest-\($0.uuidString)" } ?? "Command"
             let config = ModelConfiguration(name, schema: schema, cloudKitDatabase: .none)
             let store = try ModelContainer(for: schema, configurations: [config])
@@ -79,6 +81,16 @@ struct CommandTabs: View {
     @Query(sort: \DailyPlan.day) private var plans: [DailyPlan]
     @Query(sort: \Routine.title) private var routines: [Routine]
     @Query(sort: \RoutineLog.day) private var logs: [RoutineLog]
+    @Query(sort: \TrainingProgram.name) private var programs: [TrainingProgram]
+    @Query(sort: \Exercise.name) private var exercises: [Exercise]
+    @Query(sort: \WorkoutSession.start, order: .reverse) private var workouts: [WorkoutSession]
+    @Query(sort: \WorkoutSet.reps) private var sets: [WorkoutSet]
+    @Query(sort: \PersonalRecord.value, order: .reverse) private var marks: [PersonalRecord]
+    @Query(sort: \Sermon.title) private var sermons: [Sermon]
+    @Query(sort: \ScriptureReference.reference) private var scriptures: [ScriptureReference]
+    @Query(sort: \OutlineSection.order) private var outlines: [OutlineSection]
+    @Query(sort: \ResearchNote.text) private var research: [ResearchNote]
+    @Query(sort: \SermonDelivery.date) private var deliveries: [SermonDelivery]
     @State private var tab = 0
     @AppStorage("appearance") private var appearance = 0
 
@@ -86,6 +98,8 @@ struct CommandTabs: View {
         @Bindable var workspace = workspace
         let data = Records(areas: areas, projects: projects, tasks: tasks, goals: goals, blocks: blocks,
                            sessions: sessions, inbox: inbox, plans: plans, routines: routines, logs: logs,
+                           programs: programs, exercises: exercises, workouts: workouts, sets: sets, marks: marks,
+                           sermons: sermons, scriptures: scriptures, outlines: outlines, research: research, deliveries: deliveries,
                            events: workspace.calendar.events, now: workspace.now)
         let alerts = data.alerts
         Group {

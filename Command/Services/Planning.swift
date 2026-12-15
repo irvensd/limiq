@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 
 extension Date {
     func days(_ count: Int) -> Date {
@@ -518,6 +519,47 @@ enum Routines {
     }
 }
 
+enum TrainingPlan {
+    static func nextStart(_ program: TrainingProgram, after now: Date, calendar: Calendar = .current) -> Date? {
+        guard program.weekdays != 0 else { return nil }
+        for offset in 0..<14 {
+            let day = now.day.days(offset)
+            let weekday = calendar.component(.weekday, from: day)
+            let bit = weekday == 1 ? 6 : weekday - 2
+            guard program.weekdays & (1 << bit) != 0 else { continue }
+            let moment = day.at(program.startMinutes / 60, program.startMinutes % 60)
+            if moment > now { return moment }
+        }
+        return nil
+    }
+
+    static func upcoming(_ data: Records) -> (title: String, when: Date)? {
+        if let open = data.workouts.filter({ $0.end > data.now }).min(by: { $0.start < $1.start }) {
+            return (open.title, open.start)
+        }
+        return data.programs.compactMap { program -> (title: String, when: Date)? in
+            guard let when = nextStart(program, after: data.now) else { return nil }
+            return (program.name, when)
+        }.min(by: { $0.when < $1.when })
+    }
+
+    static func volume(_ sets: [WorkoutSet]) -> Double {
+        sets.filter(\.completed).reduce(0) { $0 + $1.weight * Double(max($1.reps, 0)) }
+    }
+
+    static func noteRecord(_ set: WorkoutSet, among marks: [PersonalRecord], in context: ModelContext) {
+        let best = set.weight > 0 ? set.weight : Double(set.reps)
+        guard set.completed, best > 0 else { return }
+        if let existing = marks.first(where: { $0.exerciseID == set.exerciseID }) {
+            guard best > existing.value else { return }
+            existing.value = best
+            existing.sessionID = set.sessionID
+        } else {
+            context.insert(PersonalRecord(exerciseID: set.exerciseID, value: best, sessionID: set.sessionID))
+        }
+    }
+}
+
 enum ModuleID: String, Codable, CaseIterable, Identifiable {
     case projects, training, sermon, goals, routines, notes
     var id: String { rawValue }
@@ -561,8 +603,8 @@ enum ModuleID: String, Codable, CaseIterable, Identifiable {
         case .notes: "Capture thoughts, ideas, and next steps."
         }
     }
-    /// Training, Sermon Studio, and Notes stay unavailable until those modules exist.
-    var available: Bool { self == .projects || self == .goals || self == .routines }
+    /// Notes stays off until that screen is a view over the inbox.
+    var available: Bool { self != .notes }
 }
 
 struct ModuleLayout: Codable, Equatable {
@@ -573,9 +615,16 @@ struct ModuleLayout: Codable, Equatable {
     }
 
     var items: [Item]
+    /// 2 turns Training and Sermon Studio on once for layouts saved before those modules existed.
+    var catalog: Int
+
+    init(items: [Item], catalog: Int = 2) {
+        self.items = items
+        self.catalog = catalog
+    }
 
     static var standard: Self {
-        Self(items: ModuleID.allCases.map { Item(id: $0, enabled: $0.available, pinned: false) })
+        Self(items: ModuleID.allCases.map { Item(id: $0, enabled: $0.available, pinned: false) }, catalog: 2)
     }
 
     var pinned: [Item] { items.filter { $0.pinned && $0.enabled && $0.id.available } }
@@ -597,7 +646,15 @@ struct ModuleLayout: Codable, Equatable {
         for id in ModuleID.allCases where !seen.contains(id) {
             kept.append(Item(id: id, enabled: id.available, pinned: false))
         }
-        return Self(items: kept)
+        var layout = Self(items: kept, catalog: catalog)
+        if layout.catalog < 2 {
+            for index in layout.items.indices {
+                let id = layout.items[index].id
+                if (id == .training || id == .sermon) && id.available { layout.items[index].enabled = true }
+            }
+            layout.catalog = 2
+        }
+        return layout
     }
 
     func setting(_ id: ModuleID, enabled: Bool, pinned: Bool) -> Self {
@@ -612,7 +669,23 @@ struct ModuleLayout: Codable, Equatable {
         var available = items.filter { $0.id.available }
         let hidden = items.filter { !$0.id.available }
         available.move(fromOffsets: offsets, toOffset: offset)
-        return Self(items: available + hidden).normalized()
+        return Self(items: available + hidden, catalog: catalog).normalized()
+    }
+}
+
+extension ModuleLayout {
+    enum CodingKeys: String, CodingKey { case items, catalog }
+
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        items = try box.decode([Item].self, forKey: .items)
+        catalog = try box.decodeIfPresent(Int.self, forKey: .catalog) ?? 0
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(items, forKey: .items)
+        try box.encode(catalog, forKey: .catalog)
     }
 }
 
@@ -657,7 +730,11 @@ enum ModuleBridge {
                 ModuleSignal(module: .projects, taskIDs: data.tasks.filter { $0.project != nil && $0.open }.map(\.id), blockIDs: [])
             case .goals:
                 ModuleSignal(module: .goals, taskIDs: data.tasks.filter { $0.goal != nil && $0.open }.map(\.id), blockIDs: [])
-            case .routines, .training, .sermon, .notes:
+            case .training:
+                ModuleSignal(module: .training, taskIDs: data.workouts.compactMap(\.taskID), blockIDs: data.workouts.compactMap(\.blockID))
+            case .sermon:
+                ModuleSignal(module: .sermon, taskIDs: data.sermons.flatMap(\.taskIDs), blockIDs: data.deliveries.compactMap(\.blockID))
+            case .routines, .notes:
                 ModuleSignal(module: item.id, taskIDs: [], blockIDs: [])
             }
         }
@@ -679,7 +756,15 @@ enum ModuleBridge {
         case .routines:
             let count = data.routines.filter { Routines.occurs($0, on: data.now) }.count
             return count == 0 ? "None scheduled today" : "\(count) today"
-        case .training, .sermon, .notes:
+        case .training:
+            if let next = TrainingPlan.upcoming(data) {
+                return "\(next.title) · \(next.when.formatted(date: .omitted, time: .shortened))"
+            }
+            return data.programs.isEmpty ? "No programs yet" : "No session scheduled"
+        case .sermon:
+            let count = data.sermons.filter { $0.stage != .delivered }.count
+            return count == 0 ? "No sermons in progress" : "\(count) in progress"
+        case .notes:
             return "Not in this version"
         }
     }

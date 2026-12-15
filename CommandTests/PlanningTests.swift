@@ -586,23 +586,34 @@ final class PlanningTests: XCTestCase {
         XCTAssertTrue(decoded.inbox.isEmpty)
         XCTAssertTrue(decoded.sessions.isEmpty)
         XCTAssertTrue(decoded.plans.isEmpty)
+        XCTAssertTrue(decoded.programs.isEmpty)
+        XCTAssertTrue(decoded.sermons.isEmpty)
     }
 
     func testModuleLayoutHidesUnfinishedModulesAndPersistsOrder() {
         let defaults = UserDefaults(suiteName: "CommandModules-\(UUID().uuidString)")!
         let standard = ModuleLayout.standard
-        XCTAssertEqual(standard.listed.map(\.id), [.projects, .goals, .routines])
+        XCTAssertEqual(standard.listed.map(\.id), [.projects, .training, .sermon, .goals, .routines])
         XCTAssertTrue(standard.pinned.isEmpty)
-        let hidden = standard.setting(.training, enabled: true, pinned: true)
-        XCTAssertEqual(hidden.items.first { $0.id == .training }?.enabled, false)
+        let hidden = standard.setting(.notes, enabled: true, pinned: true)
+        XCTAssertEqual(hidden.items.first { $0.id == .notes }?.enabled, false)
         XCTAssertTrue(hidden.pinned.isEmpty)
         let moved = standard.movingAvailable(from: IndexSet(integer: 0), toOffset: 3)
-        XCTAssertEqual(moved.items.filter { $0.id.available }.map(\.id), [.goals, .routines, .projects])
+        XCTAssertEqual(moved.items.filter { $0.id.available }.map(\.id), [.training, .sermon, .projects, .goals, .routines])
         let quiet = moved.setting(.goals, enabled: false, pinned: false)
-        XCTAssertEqual(quiet.listed.map(\.id), [.routines, .projects])
+        XCTAssertEqual(quiet.listed.map(\.id), [.training, .sermon, .projects, .routines])
         ModuleStore.save(quiet, defaults)
-        XCTAssertEqual(ModuleStore.load(defaults).listed.map(\.id), [.routines, .projects])
+        XCTAssertEqual(ModuleStore.load(defaults).listed.map(\.id), [.training, .sermon, .projects, .routines])
         XCTAssertEqual(ModuleStore.load(defaults).items.first { $0.id == .notes }?.enabled, false)
+        let legacy = ModuleLayout(items: ModuleID.allCases.map {
+            ModuleLayout.Item(id: $0, enabled: $0 == .projects || $0 == .goals || $0 == .routines, pinned: false)
+        }, catalog: 0)
+        let opened = legacy.normalized()
+        XCTAssertEqual(opened.catalog, 2)
+        XCTAssertEqual(opened.items.first { $0.id == .training }?.enabled, true)
+        XCTAssertEqual(opened.items.first { $0.id == .sermon }?.enabled, true)
+        XCTAssertEqual(opened.items.first { $0.id == .projects }?.enabled, true)
+        XCTAssertEqual(opened.setting(.training, enabled: false, pinned: false).items.first { $0.id == .training }?.enabled, false)
     }
 
     func testModuleSignalsDoNotDuplicateASharedTask() {
@@ -662,6 +673,65 @@ final class PlanningTests: XCTestCase {
         XCTAssertEqual(sessions.first?.taskID, restored.id)
         XCTAssertEqual(plans.count, 1)
         XCTAssertEqual(plans.first?.taskIDs, [restored.id])
+    }
+
+    @MainActor func testWorkoutAndSermonStayOnDeviceAndRemap() throws {
+        let area = LifeArea("Health", "heart.fill", 5, position: 0)
+        let exercise = Exercise("Row", unit: .pounds)
+        let program = TrainingProgram("Back", area: area)
+        program.weekdays = 1
+        program.slots = [ExerciseSlot(exerciseID: exercise.id, sets: 2, reps: 8)]
+        let sermon = Sermon("Case Closed", area: area)
+        let schema = Schema([LifeArea.self, TaskItem.self, ScheduleBlock.self, Exercise.self, TrainingProgram.self,
+                             WorkoutSession.self, WorkoutSet.self, PersonalRecord.self, Sermon.self,
+                             ScriptureReference.self, OutlineSection.self, ResearchNote.self, SermonDelivery.self])
+        let store = try ModelContainer(for: schema, configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+        let context = store.mainContext
+        context.insert(area)
+        context.insert(exercise)
+        context.insert(program)
+        context.insert(sermon)
+        let workspace = Workspace(context)
+        let session = workspace.logWorkout(program)
+        let performed = try context.fetch(FetchDescriptor<WorkoutSet>())
+        XCTAssertEqual(performed.count, 2)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<ScheduleBlock>()), 1)
+        performed[0].weight = 100
+        performed[0].completed = true
+        TrainingPlan.noteRecord(performed[0], among: [], in: context)
+        let mark = try XCTUnwrap(try context.fetch(FetchDescriptor<PersonalRecord>()).first)
+        XCTAssertEqual(mark.value, 100)
+        performed[0].weight = 80
+        TrainingPlan.noteRecord(performed[0], among: [mark], in: context)
+        XCTAssertEqual(mark.value, 100)
+        workspace.addPreparationTask(to: sermon)
+        context.insert(ScriptureReference(sermonID: sermon.id, reference: "John 3"))
+        let task = try XCTUnwrap(try context.fetch(FetchDescriptor<TaskItem>()).first)
+        XCTAssertEqual(sermon.taskIDs, [task.id])
+        let when = try XCTUnwrap(TrainingPlan.nextStart(program, after: now.day))
+        XCTAssertGreaterThan(when, now.day)
+        let data = Records(areas: [area], tasks: [task], programs: [program], exercises: [exercise], workouts: [session],
+                           sets: performed, marks: [mark], sermons: [sermon],
+                           scriptures: try context.fetch(FetchDescriptor<ScriptureReference>()))
+        let decoded = try JSONDecoder().decode(CommandSnapshot.self, from: JSONEncoder().encode(CommandSnapshot(data)))
+        let copy = try ModelContainer(for: schema, configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+        decoded.insert(into: copy.mainContext)
+        try copy.mainContext.save()
+        let copiedProgram = try XCTUnwrap(try copy.mainContext.fetch(FetchDescriptor<TrainingProgram>()).first)
+        let copiedExercise = try XCTUnwrap(try copy.mainContext.fetch(FetchDescriptor<Exercise>()).first)
+        XCTAssertNotEqual(copiedProgram.id, program.id)
+        XCTAssertEqual(copiedProgram.slots.first?.exerciseID, copiedExercise.id)
+        let copiedSession = try XCTUnwrap(try copy.mainContext.fetch(FetchDescriptor<WorkoutSession>()).first)
+        XCTAssertEqual(copiedSession.programID, copiedProgram.id)
+        XCTAssertNil(copiedSession.taskID)
+        let copiedSets = try copy.mainContext.fetch(FetchDescriptor<WorkoutSet>())
+        XCTAssertEqual(copiedSets.count, 2)
+        XCTAssertTrue(copiedSets.allSatisfy { $0.exerciseID == copiedExercise.id && $0.sessionID == copiedSession.id })
+        let copiedSermon = try XCTUnwrap(try copy.mainContext.fetch(FetchDescriptor<Sermon>()).first)
+        let copiedTask = try XCTUnwrap(try copy.mainContext.fetch(FetchDescriptor<TaskItem>()).first)
+        XCTAssertEqual(copiedSermon.taskIDs, [copiedTask.id])
+        XCTAssertEqual(try copy.mainContext.fetch(FetchDescriptor<ScriptureReference>()).first?.sermonID, copiedSermon.id)
+        XCTAssertNotEqual(copiedSermon.id, sermon.id)
     }
 
     private static var utc: Calendar {

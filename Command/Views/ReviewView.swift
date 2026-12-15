@@ -78,8 +78,17 @@ struct ReviewView: View {
                 LabeledContent("Estimated work", value: Metrics.duration(report.planned))
                 LabeledContent("Scheduled time", value: Metrics.duration(report.scheduled))
                 LabeledContent("Measured focus", value: Metrics.duration(report.actual))
+                let weekWorkouts = data.workouts.filter { week.includes($0.start) }
+                let delivered = data.deliveries.filter { week.includes($0.date) }
+                if !weekWorkouts.isEmpty {
+                    LabeledContent("Workouts", value: "\(weekWorkouts.count)")
+                    LabeledContent("Training volume", value: TrainingPlan.volume(data.sets.filter { set in weekWorkouts.contains { $0.id == set.sessionID } }).formatted(.number.precision(.fractionLength(0))))
+                }
+                if !delivered.isEmpty {
+                    LabeledContent("Sermons delivered", value: "\(delivered.count)")
+                }
             } header: { Text("Where did my time go?") } footer: {
-                Text("Estimated work is the guess on tasks due this week. Scheduled time is blocks on the plan. Measured focus is time you recorded. A focused task is not added to its estimate.")
+                Text("Estimated work is the guess on tasks due this week. Scheduled time is blocks on the plan. Measured focus is time you recorded. Workouts and delivered sermons are counted beside that, and they stay out of the task ring.")
             }
             Section {
                 if report.overdue.isEmpty && report.unfinished.isEmpty && report.neglectedGoals.isEmpty {

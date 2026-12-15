@@ -169,7 +169,8 @@ import XCTest
         XCTAssertTrue(app.buttons["openModule projects"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["openModule goals"].exists)
         XCTAssertTrue(app.buttons["openModule routines"].exists)
-        XCTAssertFalse(app.buttons["openModule training"].exists)
+        XCTAssertTrue(app.buttons["openModule training"].exists)
+        XCTAssertTrue(app.buttons["openModule sermon"].exists)
         app.buttons["openModule projects"].tap()
         XCTAssertTrue(app.buttons["newProject"].waitForExistence(timeout: 5))
         app.tabBars.buttons["Today"].tap()
@@ -181,11 +182,12 @@ import XCTest
     func testWorkspaceModuleSettingsPersist() {
         app.tabBars.buttons["Workspace"].tap()
         XCTAssertTrue(app.buttons["openModule goals"].waitForExistence(timeout: 8))
-        XCTAssertFalse(app.buttons["openModule sermon"].exists)
+        XCTAssertTrue(app.buttons["openModule sermon"].exists)
         app.buttons["workspaceMenu"].tap()
         app.buttons["workspaceSettings"].tap()
         let goals = app.switches["moduleEnabled goals"]
         XCTAssertTrue(goals.waitForExistence(timeout: 5))
+        if !goals.isHittable { app.swipeUp() }
         goals.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         if goals.value as? String != "0" { goals.tap() }
         XCTAssertEqual(goals.value as? String, "0")
@@ -206,9 +208,39 @@ import XCTest
         XCTAssertFalse(app.staticTexts["Training, not in this version"].exists)
         app.buttons["workspaceMenu"].tap()
         app.buttons["workspaceSettings"].tap()
-        let later = app.staticTexts["Training, not in this version"]
+        let later = app.staticTexts["Notes & Ideas, not in this version"]
         if !later.waitForExistence(timeout: 2) { app.swipeUp() }
         XCTAssertTrue(later.waitForExistence(timeout: 5))
+    }
+
+    func testTrainingAndSermonPersist() {
+        app.tabBars.buttons["Workspace"].tap()
+        let training = app.buttons["openModule training"]
+        XCTAssertTrue(training.waitForExistence(timeout: 8))
+        training.tap()
+        app.buttons["newProgram"].tap()
+        let program = app.textFields["programTitle"]
+        XCTAssertTrue(program.waitForExistence(timeout: 5))
+        program.tap()
+        program.typeText("Back day")
+        app.buttons["save"].tap()
+        XCTAssertTrue(app.staticTexts["Back day"].waitForExistence(timeout: 5))
+        app.navigationBars["Training"].buttons.firstMatch.tap()
+        app.buttons["openModule sermon"].tap()
+        app.buttons["newSermon"].tap()
+        let sermon = app.textFields["sermonTitle"]
+        XCTAssertTrue(sermon.waitForExistence(timeout: 5))
+        sermon.tap()
+        sermon.typeText("Case Closed")
+        app.buttons["save"].tap()
+        XCTAssertTrue(app.staticTexts["Case Closed"].waitForExistence(timeout: 5))
+        relaunch()
+        app.tabBars.buttons["Workspace"].tap()
+        app.buttons["openModule training"].tap()
+        XCTAssertTrue(app.staticTexts["Back day"].waitForExistence(timeout: 8))
+        app.navigationBars["Training"].buttons.firstMatch.tap()
+        app.buttons["openModule sermon"].tap()
+        XCTAssertTrue(app.staticTexts["Case Closed"].waitForExistence(timeout: 5))
     }
 
     func testEditAvailabilityPersists() {

@@ -241,3 +241,176 @@ struct StepItem: Codable, Identifiable, Equatable {
         self.day = day
     }
 }
+
+enum LoadUnit: String, Codable, CaseIterable {
+    case pounds, kilograms, seconds, bodyweight
+    var name: String {
+        switch self {
+        case .pounds: "lb"
+        case .kilograms: "kg"
+        case .seconds: "sec"
+        case .bodyweight: "bodyweight"
+        }
+    }
+}
+
+struct ExerciseSlot: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var exerciseID: UUID
+    var sets: Int
+    var reps: Int
+}
+
+@Model final class Exercise {
+    var id = UUID()
+    var name: String
+    var notes = ""
+    var unitRaw = LoadUnit.pounds.rawValue
+    var unit: LoadUnit {
+        get { LoadUnit(rawValue: unitRaw) ?? .pounds }
+        set { unitRaw = newValue.rawValue }
+    }
+
+    init(_ name: String, unit: LoadUnit = .pounds) {
+        self.name = name
+        self.unit = unit
+    }
+}
+
+@Model final class TrainingProgram {
+    var id = UUID()
+    var name: String
+    var goal = ""
+    var weekdays = 0
+    var startMinutes = 18 * 60
+    var area: LifeArea?
+    var slots: [ExerciseSlot] = []
+
+    init(_ name: String, area: LifeArea? = nil) {
+        self.name = name
+        self.area = area
+    }
+}
+
+@Model final class WorkoutSession {
+    var id = UUID()
+    var title: String
+    var start: Date
+    var end: Date
+    var programID: UUID?
+    var taskID: UUID?
+    var blockID: UUID?
+
+    init(_ title: String, start: Date, end: Date, programID: UUID? = nil) {
+        self.title = title
+        self.start = start
+        self.end = end
+        self.programID = programID
+    }
+}
+
+@Model final class WorkoutSet {
+    var id = UUID()
+    var sessionID: UUID
+    var exerciseID: UUID
+    var weight: Double = 0
+    var reps: Int = 0
+    var completed = false
+
+    init(sessionID: UUID, exerciseID: UUID, reps: Int = 0) {
+        self.sessionID = sessionID
+        self.exerciseID = exerciseID
+        self.reps = reps
+    }
+}
+
+@Model final class PersonalRecord {
+    var id = UUID()
+    var exerciseID: UUID
+    var value: Double
+    var sessionID: UUID
+
+    init(exerciseID: UUID, value: Double, sessionID: UUID) {
+        self.exerciseID = exerciseID
+        self.value = value
+        self.sessionID = sessionID
+    }
+}
+
+enum SermonStage: String, Codable, CaseIterable {
+    case idea, research, outline, manuscript, ready, delivered
+    var name: String { ["Idea", "Research", "Outline", "Manuscript", "Ready", "Delivered"][index] }
+    private var index: Int { Self.allCases.firstIndex(of: self) ?? 0 }
+}
+
+@Model final class Sermon {
+    var id = UUID()
+    var title: String
+    var scripture = ""
+    var stageRaw = SermonStage.idea.rawValue
+    var area: LifeArea?
+    var taskIDs: [UUID] = []
+    var manuscript = ""
+    var stage: SermonStage {
+        get { SermonStage(rawValue: stageRaw) ?? .idea }
+        set { stageRaw = newValue.rawValue }
+    }
+
+    init(_ title: String, area: LifeArea? = nil) {
+        self.title = title
+        self.area = area
+    }
+}
+
+@Model final class ScriptureReference {
+    var id = UUID()
+    var sermonID: UUID
+    var reference: String
+    var note = ""
+
+    init(sermonID: UUID, reference: String, note: String = "") {
+        self.sermonID = sermonID
+        self.reference = reference
+        self.note = note
+    }
+}
+
+@Model final class OutlineSection {
+    var id = UUID()
+    var sermonID: UUID
+    var order: Int
+    var heading: String
+    var body = ""
+
+    init(sermonID: UUID, order: Int, heading: String, body: String = "") {
+        self.sermonID = sermonID
+        self.order = order
+        self.heading = heading
+        self.body = body
+    }
+}
+
+@Model final class ResearchNote {
+    var id = UUID()
+    var sermonID: UUID
+    var text: String
+
+    init(sermonID: UUID, text: String) {
+        self.sermonID = sermonID
+        self.text = text
+    }
+}
+
+@Model final class SermonDelivery {
+    var id = UUID()
+    var sermonID: UUID
+    var date: Date
+    var place = ""
+    var blockID: UUID?
+    var recording = ""
+
+    init(sermonID: UUID, date: Date) {
+        self.sermonID = sermonID
+        self.date = date
+    }
+}

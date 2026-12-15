@@ -236,6 +236,7 @@ struct InboxOrganizer: View {
     @State private var area: LifeArea?
     @State private var scheduled: Bool
     @State private var date: Date
+    @State private var sermon: Sermon?
 
     init(item: InboxItem) {
         self.item = item
@@ -266,6 +267,17 @@ struct InboxOrganizer: View {
                 Button("Create active project") { workspace.file(item, as: InboxRouting.project(from: item, area: area, status: .active)) }
                     .disabled(area == nil)
                 Button("Move to parking lot") { workspace.file(item, as: InboxRouting.project(from: item, area: area, status: .parked)) }
+                if !data.sermons.isEmpty {
+                    Picker("Sermon", selection: $sermon) {
+                        Text("None").tag(nil as Sermon?)
+                        ForEach(data.sermons) { Text($0.title).tag(Optional($0)) }
+                    }
+                    Button("Add as sermon research") {
+                        guard let sermon else { return }
+                        workspace.fileResearch(item, sermon: sermon)
+                    }
+                    .disabled(sermon == nil)
+                }
                 Button("Archive") { item.archived = true; keep() }
             }
             Section { Button("Delete", role: .destructive) { workspace.remove(item, close: true) } }

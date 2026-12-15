@@ -126,7 +126,9 @@ struct ModuleScreen: View {
         case .projects: ProjectsHome()
         case .goals: GoalLibrary()
         case .routines: RoutineList()
-        case .training, .sermon, .notes: EmptyView()
+        case .training: TrainingHome()
+        case .sermon: SermonStudio()
+        case .notes: EmptyView()
         }
     }
 }
@@ -178,7 +180,7 @@ struct ModuleSettings: View {
                     .accessibilityLabel("\(id.title), not in this version")
                 }
             } footer: {
-                Text("Training, Sermon Studio, and Notes & Ideas stay off until they are part of Command.")
+                Text("Notes & Ideas stays off until it is part of Command.")
             }
         }
         .commandScreen()
@@ -820,5 +822,488 @@ struct RoutineEditor: View {
         item.weekdays = cadence == .weekly ? weekdays : 0
         item.steps = steps.appendingDraft(draft)
         workspace.save(close: true)
+    }
+}
+
+private struct SlotDraft: Identifiable {
+    var id = UUID()
+    var name: String
+    var sets: Int
+    var reps: Int
+    var unit: LoadUnit
+    var exerciseID: UUID?
+}
+
+struct TrainingHome: View {
+    @Environment(\.records) private var data
+    @State private var creating = false
+
+    var body: some View {
+        List {
+            if data.programs.isEmpty && data.workouts.isEmpty {
+                ContentUnavailableView("No programs", systemImage: "dumbbell",
+                                       description: Text("Add a workout you repeat. Logging it puts that hour on the plan."))
+            }
+            if !data.programs.isEmpty {
+                Section("Programs") {
+                    ForEach(data.programs) { program in
+                        NavigationLink(program.name) { ProgramDetail(program: program) }
+                    }
+                }
+            }
+            if !data.workouts.isEmpty {
+                Section("Sessions") {
+                    ForEach(data.workouts.prefix(8)) { session in
+                        NavigationLink(session.title) { SessionLog(session: session) }
+                    }
+                }
+            }
+            if !data.marks.isEmpty {
+                Section("Personal records") {
+                    ForEach(data.marks) { mark in
+                        let exercise = data.exercises.first { $0.id == mark.exerciseID }
+                        LabeledContent(exercise?.name ?? "Exercise", value: "\(mark.value.formatted()) \(exercise?.unit.name ?? "")")
+                    }
+                }
+            }
+        }
+        .navigationTitle("Training")
+        .commandScreen()
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("New program", systemImage: "plus") { creating = true }
+                    .accessibilityIdentifier("newProgram")
+            }
+        }
+        .sheet(isPresented: $creating) {
+            NavigationStack { ProgramEditor(program: nil) }
+        }
+    }
+}
+
+struct ProgramDetail: View {
+    @Environment(\.records) private var data
+    @Environment(Workspace.self) private var workspace
+    let program: TrainingProgram
+    @State private var editing = false
+    @State private var logged: WorkoutSession?
+
+    var body: some View {
+        List {
+            if !program.goal.isEmpty {
+                Text(program.goal).foregroundStyle(.secondary)
+            }
+            Section("Exercises") {
+                if program.slots.isEmpty {
+                    Text("Add exercises from Edit.").foregroundStyle(.secondary)
+                }
+                ForEach(program.slots) { slot in
+                    let exercise = data.exercises.first { $0.id == slot.exerciseID }
+                    LabeledContent(exercise?.name ?? "Exercise", value: "\(slot.sets) × \(slot.reps)")
+                }
+            }
+            Section {
+                Button("Log this workout") { logged = workspace.logWorkout(program) }
+                    .accessibilityIdentifier("logWorkout")
+            } footer: {
+                Text("A one-hour block is added to the plan. The sets stay with this session.")
+            }
+        }
+        .navigationTitle(program.name)
+        .commandScreen()
+        .toolbar { Button("Edit") { editing = true } }
+        .sheet(isPresented: $editing) { NavigationStack { ProgramEditor(program: program) } }
+        .navigationDestination(isPresented: Binding(get: { logged != nil }, set: { if !$0 { logged = nil } })) {
+            if let logged { SessionLog(session: logged) }
+        }
+    }
+}
+
+struct ProgramEditor: View {
+    @Environment(Workspace.self) private var workspace
+    @Environment(\.records) private var data
+    @Environment(\.dismiss) private var dismiss
+    let program: TrainingProgram?
+    @State private var name: String
+    @State private var goal: String
+    @State private var weekdays: Int
+    @State private var startMinutes: Int
+    @State private var area: LifeArea?
+    @State private var slots: [SlotDraft]
+    @State private var loaded = false
+    @State private var exerciseName = ""
+    @State private var exerciseSets = 3
+    @State private var exerciseReps = 8
+    @State private var exerciseUnit = LoadUnit.pounds
+
+    init(program: TrainingProgram?) {
+        self.program = program
+        _name = State(initialValue: program?.name ?? "")
+        _goal = State(initialValue: program?.goal ?? "")
+        _weekdays = State(initialValue: program?.weekdays ?? 0)
+        _startMinutes = State(initialValue: program?.startMinutes ?? 18 * 60)
+        _area = State(initialValue: program?.area)
+        _slots = State(initialValue: [])
+    }
+
+    var body: some View {
+        Form {
+            TextField("Program name", text: $name).accessibilityIdentifier("programTitle")
+            TextField("Goal", text: $goal)
+            DatePicker("Starts", selection: Binding(get: {
+                Date().day.at(startMinutes / 60, startMinutes % 60)
+            }, set: { date in
+                let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+                startMinutes = (parts.hour ?? 18) * 60 + (parts.minute ?? 0)
+            }), displayedComponents: .hourAndMinute)
+            Section("Days") {
+                ForEach(0..<7, id: \.self) { bit in
+                    Toggle(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][bit], isOn: Binding(get: {
+                        weekdays & (1 << bit) != 0
+                    }, set: { on in
+                        if on { weekdays |= 1 << bit } else { weekdays &= ~(1 << bit) }
+                    }))
+                }
+            }
+            Picker("Area", selection: $area) {
+                Text("None").tag(nil as LifeArea?)
+                ForEach(data.activeAreas) { item in Text(item.name).tag(Optional(item)) }
+            }
+            Section("Exercises") {
+                ForEach(slots) { slot in
+                    Text("\(slot.name) · \(slot.sets) × \(slot.reps) \(slot.unit.name)")
+                }
+                .onDelete { slots.remove(atOffsets: $0) }
+                TextField("Exercise", text: $exerciseName)
+                Stepper("Sets \(exerciseSets)", value: $exerciseSets, in: 1...20)
+                Stepper("Reps \(exerciseReps)", value: $exerciseReps, in: 0...200)
+                Picker("Unit", selection: $exerciseUnit) {
+                    ForEach(LoadUnit.allCases, id: \.self) { Text($0.name).tag($0) }
+                }
+                Button("Add exercise") {
+                    let trimmed = exerciseName.trimmed
+                    guard !trimmed.isEmpty else { return }
+                    slots.append(SlotDraft(name: trimmed, sets: exerciseSets, reps: exerciseReps, unit: exerciseUnit))
+                    exerciseName = ""
+                }
+            }
+            if let program {
+                Section { DeleteAction(title: "Delete program") { workspace.remove(program, close: false); dismiss() } }
+            }
+        }
+        .navigationTitle(program == nil ? "New program" : "Edit program")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { EditActions(disabled: name.trimmed.isEmpty, save: save) }
+        .onAppear {
+            guard !loaded, let program else { return }
+            loaded = true
+            slots = program.slots.map { slot in
+                let exercise = data.exercises.first { $0.id == slot.exerciseID }
+                return SlotDraft(name: exercise?.name ?? "Exercise", sets: slot.sets, reps: slot.reps, unit: exercise?.unit ?? .pounds, exerciseID: slot.exerciseID)
+            }
+        }
+    }
+
+    private func save() {
+        let item = program ?? TrainingProgram(name.trimmed)
+        if program == nil { workspace.context.insert(item) }
+        item.name = name.trimmed
+        item.goal = goal.trimmed
+        item.weekdays = weekdays
+        item.startMinutes = startMinutes
+        item.area = area
+        item.slots = slots.compactMap { draft in
+            let trimmed = draft.name.trimmed
+            guard !trimmed.isEmpty else { return nil }
+            let exercise: Exercise
+            if let existing = draft.exerciseID.flatMap({ id in data.exercises.first { $0.id == id } }) {
+                existing.name = trimmed
+                existing.unit = draft.unit
+                exercise = existing
+            } else if let match = data.exercises.first(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+                exercise = match
+            } else {
+                exercise = Exercise(trimmed, unit: draft.unit)
+                workspace.context.insert(exercise)
+            }
+            return ExerciseSlot(exerciseID: exercise.id, sets: max(1, draft.sets), reps: max(0, draft.reps))
+        }
+        workspace.save()
+        dismiss()
+    }
+}
+
+struct SessionLog: View {
+    @Environment(\.records) private var data
+    @Environment(Workspace.self) private var workspace
+    @Environment(\.dismiss) private var dismiss
+    let session: WorkoutSession
+    @State private var exerciseName = ""
+
+    var body: some View {
+        let rows = data.sets.filter { $0.sessionID == session.id }
+        List {
+            Section {
+                Text(session.start.formatted(date: .abbreviated, time: .shortened))
+                    .foregroundStyle(.secondary)
+                ForEach(rows) { set in
+                    SetEditor(set: set, name: data.exercises.first { $0.id == set.exerciseID }?.name ?? "Exercise",
+                              unit: data.exercises.first { $0.id == set.exerciseID }?.unit.name ?? "lb")
+                }
+            }
+            Section {
+                TextField("Exercise", text: $exerciseName)
+                Button("Add set") {
+                    let trimmed = exerciseName.trimmed
+                    guard !trimmed.isEmpty else { return }
+                    let exercise = data.exercises.first { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame } ?? Exercise(trimmed)
+                    if exercise.modelContext == nil { workspace.context.insert(exercise) }
+                    workspace.context.insert(WorkoutSet(sessionID: session.id, exerciseID: exercise.id, reps: 8))
+                    exerciseName = ""
+                    workspace.save()
+                }
+                Button("Finish") {
+                    session.end = .now
+                    workspace.save()
+                    dismiss()
+                }
+            }
+        }
+        .navigationTitle(session.title)
+        .commandScreen()
+    }
+}
+
+private struct SetEditor: View {
+    @Environment(Workspace.self) private var workspace
+    @Environment(\.records) private var data
+    @Bindable var set: WorkoutSet
+    let name: String
+    let unit: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(name).font(.subheadline.weight(.semibold))
+            HStack {
+                TextField(unit, value: $set.weight, format: .number)
+                    .keyboardType(.decimalPad)
+                    .frame(maxWidth: 72)
+                Stepper("\(set.reps)", value: $set.reps, in: 0...300)
+                Toggle("Done", isOn: $set.completed).labelsHidden()
+                    .accessibilityLabel("Done \(name)")
+            }
+            .font(.subheadline)
+        }
+        .onChange(of: set.completed) {
+            TrainingPlan.noteRecord(set, among: data.marks, in: workspace.context)
+            workspace.save()
+        }
+    }
+}
+
+struct SermonStudio: View {
+    @Environment(\.records) private var data
+    @State private var creating = false
+
+    var body: some View {
+        List {
+            if data.sermons.isEmpty {
+                ContentUnavailableView("No sermons", systemImage: "book.closed",
+                                       description: Text("Start with an idea. Scripture, outline, and the manuscript stay on this phone."))
+            }
+            ForEach(SermonStage.allCases, id: \.self) { stage in
+                let rows = data.sermons.filter { $0.stage == stage }
+                if !rows.isEmpty {
+                    Section(stage.name) {
+                        ForEach(rows) { sermon in
+                            NavigationLink(sermon.title) { SermonDetail(sermon: sermon) }
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Sermon Studio")
+        .commandScreen()
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("New sermon", systemImage: "plus") { creating = true }
+                    .accessibilityIdentifier("newSermon")
+            }
+        }
+        .sheet(isPresented: $creating) {
+            NavigationStack { SermonDraft() }
+        }
+    }
+}
+
+private struct SermonDraft: View {
+    @Environment(Workspace.self) private var workspace
+    @Environment(\.records) private var data
+    @Environment(\.dismiss) private var dismiss
+    @State private var title = ""
+    @State private var scripture = ""
+    @State private var area: LifeArea?
+
+    var body: some View {
+        Form {
+            TextField("Title", text: $title).accessibilityIdentifier("sermonTitle")
+            TextField("Scripture", text: $scripture)
+            Picker("Area", selection: $area) {
+                Text("None").tag(nil as LifeArea?)
+                ForEach(data.activeAreas) { item in Text(item.name).tag(Optional(item)) }
+            }
+        }
+        .navigationTitle("New sermon")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { EditActions(disabled: title.trimmed.isEmpty, save: save) }
+    }
+
+    private func save() {
+        let sermon = Sermon(title.trimmed, area: area)
+        sermon.scripture = scripture.trimmed
+        workspace.context.insert(sermon)
+        workspace.save()
+        dismiss()
+    }
+}
+
+struct SermonDetail: View {
+    @Environment(\.records) private var data
+    @Environment(Workspace.self) private var workspace
+    @Environment(\.dismiss) private var dismiss
+    let sermon: Sermon
+    @State private var reference = ""
+    @State private var scriptureNote = ""
+    @State private var heading = ""
+    @State private var sectionBody = ""
+    @State private var researchText = ""
+
+    var body: some View {
+        let scriptures = data.scriptures.filter { $0.sermonID == sermon.id }
+        let sections = data.outlines.filter { $0.sermonID == sermon.id }.sorted { $0.order < $1.order }
+        let notes = data.research.filter { $0.sermonID == sermon.id }
+        let tasks = data.tasks.filter { sermon.taskIDs.contains($0.id) }
+        List {
+            Section {
+                TextField("Title", text: Binding(get: { sermon.title }, set: { sermon.title = $0 }))
+                TextField("Scripture", text: Binding(get: { sermon.scripture }, set: { sermon.scripture = $0 }))
+                Picker("Stage", selection: Binding(get: { sermon.stage }, set: { sermon.stage = $0 })) {
+                    ForEach(SermonStage.allCases, id: \.self) { Text($0.name).tag($0) }
+                }
+                Picker("Area", selection: Binding(get: { sermon.area }, set: { sermon.area = $0 })) {
+                    Text("None").tag(nil as LifeArea?)
+                    ForEach(data.activeAreas) { item in Text(item.name).tag(Optional(item)) }
+                }
+            }
+            Section("Scripture") {
+                ForEach(scriptures) { item in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.reference)
+                        if !item.note.isEmpty { Text(item.note).font(.caption).foregroundStyle(.secondary) }
+                    }
+                }
+                .onDelete { offsets in
+                    offsets.map { scriptures[$0] }.forEach(workspace.context.delete)
+                    workspace.save()
+                }
+                TextField("Reference", text: $reference)
+                TextField("Note", text: $scriptureNote)
+                Button("Add scripture") {
+                    let text = reference.trimmed
+                    guard !text.isEmpty else { return }
+                    workspace.context.insert(ScriptureReference(sermonID: sermon.id, reference: text, note: scriptureNote.trimmed))
+                    reference = ""
+                    scriptureNote = ""
+                    workspace.save()
+                }
+                .disabled(reference.trimmed.isEmpty)
+            }
+            Section("Outline") {
+                ForEach(sections) { item in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.heading).font(.subheadline.weight(.semibold))
+                        if !item.body.isEmpty { Text(item.body).font(.subheadline).foregroundStyle(.secondary) }
+                    }
+                }
+                TextField("Heading", text: $heading)
+                TextField("Notes", text: $sectionBody, axis: .vertical)
+                Button("Add section") {
+                    let text = heading.trimmed
+                    guard !text.isEmpty else { return }
+                    workspace.context.insert(OutlineSection(sermonID: sermon.id, order: sections.count, heading: text, body: sectionBody.trimmed))
+                    heading = ""
+                    sectionBody = ""
+                    workspace.save()
+                }
+                .disabled(heading.trimmed.isEmpty)
+            }
+            Section("Research") {
+                ForEach(notes) { item in Text(item.text) }
+                TextField("Note", text: $researchText, axis: .vertical)
+                Button("Add note") {
+                    let text = researchText.trimmed
+                    guard !text.isEmpty else { return }
+                    workspace.context.insert(ResearchNote(sermonID: sermon.id, text: text))
+                    researchText = ""
+                    workspace.save()
+                }
+                .disabled(researchText.trimmed.isEmpty)
+            }
+            Section("Manuscript") {
+                TextField("Manuscript", text: Binding(get: { sermon.manuscript }, set: { sermon.manuscript = $0 }), axis: .vertical)
+                    .lineLimit(6...16)
+            }
+            Section("Preparation") {
+                ForEach(tasks) { task in TaskRow(task: task) }
+                Button("Add preparation task") { workspace.addPreparationTask(to: sermon) }
+            }
+            SermonDeliveryEditor(sermon: sermon)
+            Section { DeleteAction(title: "Delete sermon") { workspace.deleteSermon(sermon, in: data); dismiss() } }
+        }
+        .navigationTitle(sermon.title)
+        .commandScreen()
+        .onDisappear { workspace.save() }
+    }
+}
+
+private struct SermonDeliveryEditor: View {
+    @Environment(\.records) private var data
+    @Environment(Workspace.self) private var workspace
+    let sermon: Sermon
+
+    var body: some View {
+        let deliveries = data.deliveries.filter { $0.sermonID == sermon.id }
+        Section {
+            if deliveries.isEmpty {
+                Button("Schedule a delivery") {
+                    workspace.context.insert(SermonDelivery(sermonID: sermon.id, date: Date().day.days(1).at(10, 0)))
+                    workspace.save()
+                }
+            }
+            ForEach(deliveries) { delivery in
+                DeliveryFields(delivery: delivery, sermon: sermon)
+            }
+        } header: {
+            Text("Delivery")
+        } footer: {
+            Text("The recording stays a name or a link on this phone. Command does not upload it.")
+        }
+    }
+}
+
+private struct DeliveryFields: View {
+    @Environment(Workspace.self) private var workspace
+    let delivery: SermonDelivery
+    let sermon: Sermon
+
+    var body: some View {
+        DatePicker("When", selection: Binding(get: { delivery.date }, set: { delivery.date = $0 }))
+        TextField("Place", text: Binding(get: { delivery.place }, set: { delivery.place = $0 }))
+        TextField("Recording link or file name", text: Binding(get: { delivery.recording }, set: { delivery.recording = $0 }))
+        Button(delivery.blockID == nil ? "Place on the plan" : "On the plan") {
+            guard delivery.blockID == nil else { return }
+            workspace.placeOnPlan(sermon, delivery: delivery)
+        }
+        .disabled(delivery.blockID != nil)
     }
 }

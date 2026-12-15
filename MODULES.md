@@ -6,7 +6,7 @@ Workspace is the second tab. It lists modules. It does not replace tasks, projec
 
 SwiftData still stores LifeArea, Project, TaskItem, Goal, ScheduleBlock, FocusSession, InboxItem, DailyPlan, Routine, and RoutineLog. Ranking, capacity, the daily plan, reminders, and calendar reads are unchanged. A module reads those records. It does not keep a second copy of a task or a time block.
 
-Training, Sermon Studio, and Notes & Ideas are names in the catalog only. They have no screens and no stored records in this version. Workspace settings says they are not in this version. They cannot be turned on.
+Training and Sermon Studio store their records in the on-device SwiftData store. Notes & Ideas is still a name in the catalog. It has no screen and cannot be turned on.
 
 ## Catalog
 
@@ -36,9 +36,9 @@ Copied relationships point at the new records:
 
 Areas, projects, goals, tasks, and blocks import as they did before.
 
-## Training Center (not built)
+## Training Center
 
-Add these records only when the module is implemented. Until then the catalog entry stays unavailable.
+These records live in the local store. There is no server.
 
 - **Program.** Name, goal text, weekday mask, and an optional area.
 - **Template.** Ordered exercise slots inside a program. A slot stores the exercise id, planned sets, and planned reps or duration. It is not a task.
@@ -49,7 +49,7 @@ Add these records only when the module is implemented. Until then the catalog en
 
 Today, when Training is pinned, shows the next session’s title and time. Plan shows the linked block through the existing agenda. Review counts sessions and total volume for the week, separate from measured focus. A reminder uses the existing notification queue with an id prefixed `training.` so it cannot collide with a task id. Export adds these records to the snapshot with the same copy-and-remap rules.
 
-## Sermon Studio (not built)
+## Sermon Studio
 
 - **Sermon.** Title, scripture summary, stage, and an optional area. Stages are idea, research, outline, manuscript, ready, and delivered.
 - **Scripture reference.** Sermon id, reference text, and a short note. Stored as text, not fetched from a service.
@@ -67,6 +67,6 @@ Do not add a parallel note store. Notes and ideas are already `InboxItem` values
 ## V1.8 sequence
 
 1. Notes & Ideas as a Workspace view over the inbox. No new model. Turn that catalog entry on only when search and the existing convert actions are in that screen.
-2. Training records, one session log, backup remap, and a pin that reads the next session. Turn the catalog entry on with that screen.
-3. Sermon records, stages, backup remap, and task links. Turn that catalog entry on with that screen.
+2. Training records, one session log, backup remap, and a pin that reads the next session. This screen is on.
+3. Sermon records, stages, backup remap, and task links. This screen is on.
 4. Only after a module can contribute real cards and signals should `ModuleID.available` return true for it.

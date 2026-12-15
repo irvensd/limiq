@@ -537,8 +537,8 @@ enum ModuleID: String, Codable, CaseIterable, Identifiable {
         case .training: "dumbbell.fill"
         case .sermon: "book.closed.fill"
         case .goals: "scope"
-        case .routines: "repeat"
-        case .notes: "note.text"
+        case .routines: "arrow.triangle.2.circlepath"
+        case .notes: "lightbulb.fill"
         }
     }
     var summary: String {
@@ -549,6 +549,16 @@ enum ModuleID: String, Codable, CaseIterable, Identifiable {
         case .goals: "A number you measure over time."
         case .routines: "A checklist that repeats."
         case .notes: "Notes and ideas held until you file them."
+        }
+    }
+    var homeDetail: String {
+        switch self {
+        case .projects: "Plan and move forward on bigger outcomes."
+        case .training: "Workouts, programs, and fitness goals."
+        case .sermon: "Capture, develop, and prepare sermon ideas."
+        case .goals: "Define what matters and track progress."
+        case .routines: "Build consistent habits and systems."
+        case .notes: "Capture thoughts, ideas, and next steps."
         }
     }
     /// Training, Sermon Studio, and Notes stay unavailable until those modules exist.

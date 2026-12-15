@@ -1,50 +1,121 @@
 import SwiftUI
 
-struct WorkspaceHome: View {
-    @Environment(\.records) private var data
-    var body: some View {
-        let pinned = ModuleBridge.cards(data, pinnedOnly: true)
-        let listed = ModuleBridge.cards(data, pinnedOnly: false).filter { card in !pinned.contains { $0.id == card.id } }
-        List {
-            if pinned.isEmpty && listed.isEmpty {
-                ContentUnavailableView("No modules are on", systemImage: "square.grid.2x2",
-                                       description: Text("Turn a module on in Workspace settings."))
-            }
-            if !pinned.isEmpty {
-                Section("Pinned") { moduleLinks(pinned) }
-            }
-            if !listed.isEmpty {
-                Section { moduleLinks(listed) }
-            }
-            Section {
-                NavigationLink { ModuleSettings() } label: {
-                    Label("Workspace settings", systemImage: "slider.horizontal.3")
-                }
-                .accessibilityIdentifier("workspaceSettings")
-            }
+extension ModuleID {
+    var tint: Color {
+        switch self {
+        case .projects, .routines: .command
+        case .training: .pink
+        case .sermon: .purple
+        case .goals: .teal
+        case .notes: .orange
         }
+    }
+}
+
+struct WorkspaceHome: View {
+    @Environment(Workspace.self) private var workspace
+    @Environment(\.dynamicTypeSize) private var size
+    @State private var showModuleSettings = false
+    @State private var pending: ModuleID?
+
+    var body: some View {
+        let _ = workspace.now
+        let hubs = ModuleStore.load().items.compactMap { item -> ModuleID? in
+            item.id.available ? (item.enabled ? item.id : nil) : item.id
+        }
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: size.isAccessibilitySize ? 1 : 2)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Workspace").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                    Text("Your hubs for long-term work, growth, and ideas.")
+                        .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(hubs) { id in hubLink(id) }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 4)
+            .padding(.bottom, 12)
+        }
+        .background(Color(.systemGroupedBackground))
         .commandScreen()
-        .navigationTitle("Workspace")
+        .toolbar(.hidden, for: .navigationBar)
+        .safeAreaInset(edge: .top, spacing: 0) { header }
+        .navigationDestination(isPresented: $showModuleSettings) { ModuleSettings() }
+        .alert("Not in this version", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(pending.map { "\($0.title) is not part of Command yet." } ?? "")
+        }
     }
 
-    @ViewBuilder private func moduleLinks(_ cards: [ModuleCard]) -> some View {
-        ForEach(cards) { card in
-            NavigationLink { ModuleScreen(id: card.id) } label: {
-                HStack(spacing: 14) {
-                    Image(systemName: card.symbol)
-                        .font(.body.weight(.medium)).foregroundStyle(Color.command)
-                        .frame(width: 38, height: 38)
-                        .background(Color.command.opacity(0.12), in: RoundedRectangle(cornerRadius: 11))
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(card.title).fontWeight(.medium)
-                        Text(card.status).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.vertical, 4)
+    private var header: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "mountain.2.fill")
+                    .font(.footnote.weight(.bold)).foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .background(Color.command, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                Text("Command").font(.title3.bold())
             }
-            .accessibilityIdentifier("openModule \(card.id.rawValue)")
-            .accessibilityLabel("\(card.title), \(card.status)")
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 8)
+            Menu {
+                Button("Settings", systemImage: "gearshape") { workspace.editor = .settings }
+                Button("Workspace settings", systemImage: "slider.horizontal.3") { showModuleSettings = true }
+                    .accessibilityIdentifier("workspaceSettings")
+            } label: {
+                Label("More", systemImage: "ellipsis").font(.title3.bold()).foregroundStyle(.primary)
+                    .frame(width: 44, height: 44)
+                    .background(Color(.secondarySystemBackground), in: Circle())
+            }
+            .accessibilityIdentifier("workspaceMenu")
+            Button { workspace.editor = .task() } label: {
+                Label("New task", systemImage: "plus").font(.title3.weight(.semibold)).foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(Color.command, in: Circle())
+            }
         }
+        .labelStyle(.iconOnly)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 8)
+        .background(Color(.systemGroupedBackground))
+    }
+
+    @ViewBuilder private func hubLink(_ id: ModuleID) -> some View {
+        if id.available {
+            NavigationLink { ModuleScreen(id: id) } label: { hubCard(id) }
+                .accessibilityIdentifier("openModule \(id.rawValue)")
+                .buttonStyle(.plain)
+        } else {
+            Button { pending = id } label: { hubCard(id) }
+                .buttonStyle(.plain)
+                .accessibilityHint("Not in this version")
+        }
+    }
+
+    private func hubCard(_ id: ModuleID) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top) {
+                Image(systemName: id.symbol)
+                    .font(.body.weight(.semibold)).foregroundStyle(id.tint)
+                    .frame(width: 40, height: 40)
+                    .background(id.tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+                    .padding(.top, 4)
+            }
+            Text(id.title).font(.headline).foregroundStyle(.primary)
+            Text(id.homeDetail).font(.subheadline).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 156, alignment: .topLeading)
+        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.primary.opacity(0.06)))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -95,7 +166,7 @@ struct ModuleSettings: View {
                     store()
                 }
             } header: { Text("Modules") } footer: {
-                Text("Pins are listed first and also appear on Today and Review. Reorder the modules with Edit.")
+                Text("Pins also appear on Today and Review. Reorder the modules with Edit.")
             }
             Section {
                 ForEach(ModuleID.allCases.filter { !$0.available }) { id in

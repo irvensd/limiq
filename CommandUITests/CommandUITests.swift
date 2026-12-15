@@ -182,6 +182,7 @@ import XCTest
         app.tabBars.buttons["Workspace"].tap()
         XCTAssertTrue(app.buttons["openModule goals"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["openModule sermon"].exists)
+        app.buttons["workspaceMenu"].tap()
         app.buttons["workspaceSettings"].tap()
         let goals = app.switches["moduleEnabled goals"]
         XCTAssertTrue(goals.waitForExistence(timeout: 5))
@@ -194,8 +195,6 @@ import XCTest
         if pin.value as? String != "1" { pin.tap() }
         XCTAssertEqual(pin.value as? String, "1")
         relaunch()
-        app.tabBars.buttons["Workspace"].tap()
-        XCTAssertTrue(app.staticTexts["Pinned"].waitForExistence(timeout: 8))
         app.tabBars.buttons["Today"].tap()
         let pinned = app.descendants(matching: .any)["pinnedModule projects"]
         if !pinned.waitForExistence(timeout: 3) { app.swipeUp() }
@@ -205,6 +204,7 @@ import XCTest
         XCTAssertFalse(app.buttons["openModule goals"].exists)
         XCTAssertTrue(app.buttons["openModule routines"].exists)
         XCTAssertFalse(app.staticTexts["Training, not in this version"].exists)
+        app.buttons["workspaceMenu"].tap()
         app.buttons["workspaceSettings"].tap()
         let later = app.staticTexts["Training, not in this version"]
         if !later.waitForExistence(timeout: 2) { app.swipeUp() }

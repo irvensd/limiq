@@ -1,0 +1,452 @@
+import XCTest
+import SwiftData
+@testable import Command
+
+final class PlanningTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    func testRankingRespectsEffortImportanceAndGoalAlignment() {
+        let area = LifeArea("Business", "star", 1, position: 0)
+        let first = TaskItem("First", area: area)
+        let second = TaskItem("Second", area: area)
+        second.minutes = 90
+        XCTAssertGreaterThan(Ranking.score(first, now: now), Ranking.score(second, now: now))
+        second.goal = Goal("Launch", area: area)
+        XCTAssertGreaterThan(Ranking.score(second, now: now), Ranking.score(first, now: now))
+        first.priority = .critical
+        XCTAssertGreaterThan(Ranking.score(first, now: now), Ranking.score(second, now: now))
+        second.due = now.addingTimeInterval(-1)
+        XCTAssertEqual(Ranking.ordered([first, second], now: now).first?.id, second.id)
+        second.completed = now
+        XCTAssertEqual(Ranking.ordered([first, second], now: now).map(\.id), [first.id])
+    }
+
+    func testParkedAndArchivedWorkIsNotRanked() {
+        let area = LifeArea("Health", "heart", 1, position: 0)
+        let task = TaskItem("Run", area: area, due: now)
+        let project = Project("Marathon", area: area)
+        task.project = project
+        project.parked = true
+        XCTAssertTrue(Ranking.ordered([task], now: now).isEmpty)
+        project.parked = false
+        area.archived = true
+        XCTAssertTrue(Ranking.ordered([task], now: now).isEmpty)
+    }
+
+    func testRecurrenceSkipsMissedWeeksAndResetsSubtasks() throws {
+        let task = TaskItem("Review", due: now.days(-16))
+        task.cadence = .weekly
+        task.steps = [StepItem(title: "Read", done: true)]
+        task.notify = true
+        let next = try XCTUnwrap(Recurrence.next(task, after: now))
+        XCTAssertEqual(next.due, now.days(5))
+        XCTAssertEqual(next.predecessor, task.id)
+        XCTAssertNil(next.completed)
+        XCTAssertFalse(try XCTUnwrap(next.steps.first).done)
+        XCTAssertTrue(next.notify)
+        XCTAssertTrue(task.steps[0].done)
+        task.cadence = .never
+        XCTAssertNil(Recurrence.next(task, after: now))
+    }
+
+    func testMonthlyRecurrenceAtMonthEnd() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let due = calendar.date(from: DateComponents(year: 2028, month: 1, day: 31, hour: 9))!
+        let task = TaskItem("Close books", due: due)
+        task.cadence = .monthly
+        XCTAssertEqual(Recurrence.next(task, after: due, calendar: calendar)?.due,
+                       calendar.date(from: DateComponents(year: 2028, month: 2, day: 29, hour: 9)))
+    }
+
+    func testProgressAndSessionClipping() {
+        XCTAssertEqual(Metrics.fraction(2, 4), 0.5)
+        XCTAssertEqual(Metrics.fraction(1, 0), 0)
+        XCTAssertEqual(Metrics.fraction(12, 10), 1)
+        XCTAssertEqual(Metrics.fraction(-1, 10), 0)
+        let session = FocusSession(start: now.addingTimeInterval(-120), end: now.addingTimeInterval(300))
+        let interval = DateInterval(start: now.addingTimeInterval(-60), duration: 600)
+        XCTAssertEqual(Metrics.focusSeconds([session], in: interval, now: now), 60)
+    }
+
+    func testSchedulingConflictsUseHalfOpenIntervals() {
+        let end = now.addingTimeInterval(600)
+        let meeting = Commitment(id: "1", title: "Briefing", start: now, end: end)
+        XCTAssertFalse(meeting.conflicts(start: end, end: end.addingTimeInterval(30)))
+        XCTAssertFalse(meeting.conflicts(start: now.addingTimeInterval(-30), end: now))
+        XCTAssertTrue(meeting.conflicts(start: now.addingTimeInterval(10), end: end))
+        XCTAssertTrue(meeting.conflicts(start: now.addingTimeInterval(-60), end: end.addingTimeInterval(60)))
+        XCTAssertFalse(meeting.conflicts(start: end, end: now))
+    }
+
+    func testBriefingAndReviewShareCommitmentsWithoutDoubleCounting() {
+        let area = LifeArea("Career", "briefcase", 1, position: 0)
+        area.created = now.days(-10)
+        let date = now.week.start.days(2).at(12)
+        let overdue = TaskItem("Reply", area: area, due: date.days(-1))
+        let upcoming = TaskItem("Report", area: area, due: date.addingTimeInterval(1800))
+        upcoming.notify = true
+        let done = TaskItem("Read")
+        done.completed = date
+        let data = Records(areas: [area], tasks: [overdue, upcoming, done, TaskItem("Draft"), TaskItem("Outline")], now: date)
+        let brief = Briefing(data)
+        XCTAssertEqual(brief.priorities.count, 3)
+        XCTAssertEqual(brief.overdue.map(\.id), [overdue.id])
+        XCTAssertEqual(brief.upcoming.map(\.id), [upcoming.id])
+        XCTAssertEqual(brief.total, 2)
+        XCTAssertEqual(brief.done.count, 1)
+        XCTAssertEqual(data.alerts.map(\.id), [upcoming.id.uuidString])
+        let report = WeeklyReport(data, week: date.week)
+        XCTAssertEqual(report.counts.reduce(0, +), 1)
+        XCTAssertEqual(report.unfinished.count, 2)
+        XCTAssertEqual(report.neglected.map(\.id), [area.id])
+        done.area = area
+        XCTAssertTrue(WeeklyReport(data, week: date.week).neglected.isEmpty)
+    }
+
+    @MainActor func testStoreSeedingRecurrenceAndSampleRemoval() throws {
+        let schema = Schema([LifeArea.self, TaskItem.self, Project.self, Goal.self, FocusSession.self, ScheduleBlock.self, InboxItem.self])
+        let store = try ModelContainer(for: schema, configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+        let context = store.mainContext
+        try FirstRun.prepare(context, examples: true, now: now)
+        try FirstRun.prepare(context, examples: true, now: now)
+        let areas = try context.fetch(FetchDescriptor<LifeArea>())
+        XCTAssertEqual(areas.count, 8)
+        let workspace = Workspace(context)
+        let personal = TaskItem("My habit", area: areas.first, due: .now)
+        personal.cadence = .daily
+        personal.project = try context.fetch(FetchDescriptor<Project>()).first
+        context.insert(personal)
+        try context.save()
+        let data = try Records(areas: areas, projects: context.fetch(FetchDescriptor<Project>()),
+                               tasks: context.fetch(FetchDescriptor<TaskItem>()), goals: context.fetch(FetchDescriptor<Goal>()),
+                               blocks: context.fetch(FetchDescriptor<ScheduleBlock>()), sessions: context.fetch(FetchDescriptor<FocusSession>()),
+                               inbox: context.fetch(FetchDescriptor<InboxItem>()))
+        workspace.removeExamples(data)
+        XCTAssertNil(personal.project)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<TaskItem>()), 1)
+        workspace.toggle(personal, in: Records(tasks: [personal]))
+        let tasks = try context.fetch(FetchDescriptor<TaskItem>())
+        XCTAssertEqual(tasks.count, 2)
+        workspace.toggle(personal, in: Records(tasks: tasks))
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<TaskItem>()), 1)
+        XCTAssertNil(personal.completed)
+    }
+
+    func testCapacitySubtractsProtectedTimeAndDetectsOverload() {
+        let day = now.day
+        let meeting = Commitment(id: "m", title: "Client", start: day.at(9), end: day.at(10))
+        let quiet = Commitment(id: "q", title: "Family", start: day.at(17), end: day.at(18), protected: true)
+        let load = Capacity.load(on: day, workStart: 8, workEnd: 18, protectStart: 12, protectEnd: 13,
+                                 commitments: [meeting, quiet], estimated: 500)
+        XCTAssertEqual(load.workable, 8 * 60)
+        XCTAssertEqual(load.scheduled, 60)
+        XCTAssertEqual(load.available, 7 * 60)
+        XCTAssertTrue(load.overloaded)
+        XCTAssertEqual(load.conflicts, 0)
+        let overlap = Commitment(id: "o", title: "Board", start: day.at(9, 30), end: day.at(10, 30))
+        XCTAssertEqual(Capacity.overlapCount([meeting, overlap]), 1)
+        XCTAssertEqual(Capacity.overlapCount([meeting, Commitment(id: "n", title: "Next", start: day.at(10), end: day.at(11))]), 0)
+    }
+
+    func testProjectStatusKeepsLegacyParkedProjectsOutOfToday() {
+        let project = Project("Launch")
+        project.status = .paused
+        XCTAssertEqual(project.status, .paused)
+        XCTAssertFalse(project.parked)
+        project.status = .parked
+        XCTAssertTrue(project.parked)
+        project.statusRaw = ProjectStatus.active.rawValue
+        XCTAssertEqual(project.status, .parked)
+        let task = TaskItem("Draft")
+        task.project = project
+        XCTAssertTrue(Ranking.ordered([task], now: now).isEmpty)
+        project.status = .completed
+        XCTAssertTrue(Ranking.ordered([task], now: now).isEmpty)
+        project.status = .active
+        XCTAssertEqual(Ranking.ordered([task], now: now).map(\.id), [task.id])
+    }
+
+    func testGoalProgressAndStrategicNeglectUseStoredValues() {
+        let area = LifeArea("Ministry", "book", 0, position: 0)
+        area.role = .strategic
+        area.created = now.days(-3)
+        let goal = Goal("Serve", area: area, current: 2, target: 8, unit: "visits")
+        goal.pinned = true
+        XCTAssertEqual(goal.progress, 0.25)
+        let data = Records(areas: [area], goals: [goal], now: now)
+        let report = WeeklyReport(data, week: now.week)
+        XCTAssertEqual(report.neglectedGoals.map(\.id), [goal.id])
+        XCTAssertEqual(report.planned, 0)
+        XCTAssertEqual(report.actual, 0)
+        let block = ScheduleBlock("Visit", start: now.week.start.at(10), end: now.week.start.at(11), area: area)
+        let done = TaskItem("Call", area: area, due: now.week.start.at(9))
+        done.completed = now.week.start.at(9)
+        done.minutes = 20
+        done.goal = goal
+        let measured = Records(areas: [area], tasks: [done], goals: [goal], blocks: [block], now: now.week.start.at(12))
+        let filled = WeeklyReport(measured, week: now.week)
+        XCTAssertEqual(filled.planned, 20)
+        XCTAssertEqual(filled.scheduled, 60)
+        XCTAssertEqual(filled.actual, 0)
+        XCTAssertEqual(filled.estimatedDone, 20)
+        XCTAssertEqual(filled.allocation.first?.minutes, 60)
+        XCTAssertTrue(filled.neglectedGoals.isEmpty)
+    }
+
+    @MainActor func testInboxConversionAndStatusMigration() throws {
+        let schema = Schema([LifeArea.self, TaskItem.self, Project.self, Goal.self, FocusSession.self, ScheduleBlock.self, InboxItem.self])
+        let store = try ModelContainer(for: schema, configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+        let context = store.mainContext
+        let area = LifeArea("Career", "briefcase", 1, position: 0)
+        context.insert(area)
+        let idea = InboxItem("Write the brief", kind: .idea)
+        idea.area = area
+        context.insert(idea)
+        let task = InboxRouting.task(from: idea, area: nil, due: now, notify: true)
+        context.insert(task)
+        context.delete(idea)
+        let note = InboxItem("Reference the case study", kind: .note)
+        context.insert(note)
+        InboxRouting.appendNote(from: note, to: area)
+        context.delete(note)
+        let parked = Project("Old idea", area: area)
+        parked.parked = true
+        context.insert(parked)
+        try context.save()
+        try FirstRun.reconcile(context)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<TaskItem>()), 1)
+        XCTAssertEqual(try context.fetch(FetchDescriptor<TaskItem>()).first?.notify, true)
+        XCTAssertEqual(area.notes, "Reference the case study")
+        XCTAssertEqual(try context.fetch(FetchDescriptor<Project>()).first?.status, .parked)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<InboxItem>()), 0)
+    }
+
+    func testStrategicClassificationCannotOutrankADeadline() {
+        let area = LifeArea("Business", "chart.line.uptrend.xyaxis", 2, position: 0)
+        area.role = .strategic
+        let strategic = TaskItem("Explore", area: area)
+        let overdue = TaskItem("File taxes", due: now.days(-1))
+        XCTAssertEqual(Ranking.ordered([strategic, overdue], now: now).map(\.id), [overdue.id, strategic.id])
+        let critical = TaskItem("Payroll")
+        critical.priority = .critical
+        XCTAssertEqual(Ranking.ordered([strategic, critical], now: now).first?.id, critical.id)
+        XCTAssertTrue(Ranking.reason(overdue, now: now).contains("Overdue"))
+    }
+
+    func testRemainingAvailabilityFollowsTheClockAndOutsideEvents() {
+        let day = now.day
+        let dinner = Commitment(id: "dinner", title: "Dinner", start: day.at(19), end: day.at(20))
+        let load = Capacity.load(on: day, workStart: 8, workEnd: 18, protectStart: 21, protectEnd: 22,
+                                 commitments: [dinner], estimated: 90, asOf: day.at(16))
+        XCTAssertEqual(load.available, 2 * 60)
+        XCTAssertEqual(load.workable, 2 * 60)
+        XCTAssertEqual(load.scheduled, 0)
+        XCTAssertEqual(load.scheduledOutside, 60)
+        XCTAssertFalse(load.overloaded)
+        let closed = Capacity.load(on: day, workStart: 8, workEnd: 18, protectStart: 21, protectEnd: 22,
+                                   commitments: [dinner], estimated: 30, asOf: day.at(20))
+        XCTAssertEqual(closed.available, 0)
+        XCTAssertEqual(closed.workable, 0)
+        XCTAssertEqual(closed.scheduledOutside, 60)
+        XCTAssertTrue(closed.windows.isEmpty)
+        let morning = Capacity.load(on: day, workStart: 8, workEnd: 18, protectStart: 12, protectEnd: 13,
+                                    commitments: [Commitment(id: "m", title: "Client", start: day.at(9), end: day.at(10))],
+                                    estimated: 0)
+        XCTAssertEqual(morning.windows.first?.minutes, 60)
+        XCTAssertGreaterThanOrEqual(morning.windows.count, 3)
+    }
+
+    func testCalendarDayBoundariesAndDaylightSaving() {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        var losAngeles = Calendar(identifier: .gregorian)
+        losAngeles.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let instant = utc.date(from: DateComponents(timeZone: utc.timeZone, year: 2026, month: 1, day: 15, hour: 7, minute: 30))!
+        let fifteenth = utc.date(from: DateComponents(timeZone: utc.timeZone, year: 2026, month: 1, day: 15))!
+        let losAngelesFifteenth = losAngeles.date(from: DateComponents(timeZone: losAngeles.timeZone, year: 2026, month: 1, day: 15))!
+        XCTAssertTrue(Ledger.on(instant, fifteenth, calendar: utc))
+        XCTAssertFalse(Ledger.on(instant, losAngelesFifteenth, calendar: losAngeles))
+        let spring = losAngeles.date(from: DateComponents(timeZone: losAngeles.timeZone, year: 2026, month: 3, day: 8))!
+        let next = losAngeles.date(byAdding: .day, value: 1, to: spring)!
+        XCTAssertEqual(losAngeles.dateComponents([.minute], from: spring, to: next).minute, 23 * 60)
+        let load = Capacity.load(on: spring, workStart: 8, workEnd: 18, protectStart: 21, protectEnd: 22,
+                                 commitments: [], estimated: 0, calendar: losAngeles)
+        XCTAssertEqual(load.workable, 10 * 60)
+        XCTAssertEqual(load.available, 10 * 60)
+    }
+
+    func testRecurringCopyKeepsTheEstimateAndDropsTheOldPlan() {
+        let task = TaskItem("Standup", due: now.at(9))
+        task.cadence = .daily
+        task.minutes = 15
+        task.planned = now.at(9)
+        task.shelved = true
+        let next = Recurrence.next(task, after: now.at(10))
+        XCTAssertEqual(next?.minutes, 15)
+        XCTAssertEqual(next?.cadence, .daily)
+        XCTAssertNil(next?.planned)
+        XCTAssertEqual(next?.shelved, false)
+        XCTAssertGreaterThan(next?.due ?? .distantPast, now.at(10))
+    }
+
+    @MainActor func testRoutineCompletionDoesNotChangeGoalProgress() throws {
+        let schema = Schema([LifeArea.self, Goal.self, Routine.self, RoutineLog.self])
+        let store = try ModelContainer(for: schema, configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+        let context = store.mainContext
+        let area = LifeArea("Health", "heart", 5, position: 0)
+        let goal = Goal("Train", area: area, current: 2, target: 8, unit: "sessions")
+        let routine = Routine("Morning planning", area: area)
+        routine.cadence = .daily
+        routine.steps = [StepItem(title: "Review the day"), StepItem(title: "Choose three priorities")]
+        context.insert(area)
+        context.insert(goal)
+        context.insert(routine)
+        let workspace = Workspace(context)
+        workspace.toggleRoutineStep(routine, step: routine.steps[0].id, on: now, logs: [])
+        XCTAssertEqual(goal.current, 2)
+        XCTAssertFalse(Routines.isComplete(routine, on: now, logs: try context.fetch(FetchDescriptor<RoutineLog>())))
+        workspace.toggleRoutineStep(routine, step: routine.steps[1].id, on: now, logs: try context.fetch(FetchDescriptor<RoutineLog>()))
+        XCTAssertEqual(goal.current, 2)
+        XCTAssertTrue(Routines.isComplete(routine, on: now, logs: try context.fetch(FetchDescriptor<RoutineLog>())))
+        routine.cadence = .weekly
+        routine.weekdays = 1
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let monday = calendar.nextDate(after: now, matching: DateComponents(weekday: 2), matchingPolicy: .nextTime)!
+        XCTAssertTrue(Routines.occurs(routine, on: monday, calendar: calendar))
+        XCTAssertFalse(Routines.occurs(routine, on: calendar.date(byAdding: .day, value: 1, to: monday)!, calendar: calendar))
+    }
+
+    func testFocusTimeIsNotAddedToTheTaskEstimate() {
+        let day = now.day
+        let task = TaskItem("Write", due: day.at(11))
+        task.minutes = 40
+        task.planned = day.at(9)
+        let session = FocusSession(start: day.at(9), end: day.at(9, 25), subject: "Write")
+        session.taskID = task.id
+        let moment = day.at(10)
+        XCTAssertEqual(Ledger.remainingEstimate(task, sessions: [session], on: day, now: moment), 15)
+        let data = Records(tasks: [task], sessions: [session], now: moment)
+        XCTAssertEqual(data.estimatedMinutes(on: day), 15)
+        task.completed = moment
+        let report = WeeklyReport(Records(tasks: [task], sessions: [session], now: moment), week: day.week)
+        XCTAssertEqual(report.actual, 25)
+        XCTAssertEqual(report.estimatedDone, 40)
+        XCTAssertNotEqual(report.actual + report.estimatedDone, report.actual)
+        XCTAssertEqual(report.actual, 25)
+    }
+
+    func testSavedPlanIsTheSharedCommitmentCount() {
+        let day = now.day
+        let chosen = TaskItem("Ship notes", due: day.at(15))
+        let other = TaskItem("Later", due: day.at(16))
+        let plan = DailyPlan(day: day)
+        plan.taskIDs = [chosen.id]
+        let tasks = Ledger.committed(tasks: [chosen, other], plans: [plan], on: day)
+        XCTAssertEqual(tasks.map(\.id), [chosen.id])
+        let data = Records(tasks: [chosen, other], plans: [plan], now: day.at(12))
+        XCTAssertEqual(Briefing(data).total, 1)
+        XCTAssertEqual(data.estimatedMinutes(on: day), chosen.minutes)
+    }
+
+    func testWeeklyReviewSeparatesMeasuredTimeFromEstimates() {
+        let area = LifeArea("Career", "briefcase", 1, position: 0)
+        let done = TaskItem("Report", area: area, due: now.week.start.at(9))
+        done.minutes = 45
+        done.completed = now.week.start.at(10)
+        let session = FocusSession(start: now.week.start.at(9), end: now.week.start.at(9, 30), subject: "Report", area: area)
+        session.taskID = done.id
+        let report = WeeklyReport(Records(areas: [area], tasks: [done], sessions: [session], now: now.week.start.at(12)), week: now.week)
+        XCTAssertEqual(report.estimatedDone, 45)
+        XCTAssertEqual(report.actual, 30)
+        XCTAssertEqual(report.planned, 45)
+        XCTAssertEqual(report.counts.reduce(0, +), 1)
+    }
+
+    func testMultipleWindowsAreCountedOnceAndProtectedTimeIsRemoved() {
+        let calendar = Self.utc
+        let monday = Self.monday
+        var plan = AvailabilityPlan()
+        plan.windows = [
+            AvailabilityWindow(weekday: 0, start: 8 * 60, end: 12 * 60),
+            AvailabilityWindow(weekday: 0, start: 10 * 60, end: 14 * 60),
+            AvailabilityWindow(weekday: 0, start: 12 * 60, end: 13 * 60, kind: .protected)
+        ]
+        let load = Capacity.load(on: monday, plan: plan, commitments: [], estimated: 0, calendar: calendar)
+        XCTAssertEqual(load.total, 5 * 60)
+        XCTAssertEqual(load.available, 5 * 60)
+        let afternoon = Capacity.load(on: monday, plan: plan, commitments: [], estimated: 90,
+                                      asOf: calendar.date(bySettingHour: 13, minute: 0, second: 0, of: monday), calendar: calendar)
+        XCTAssertEqual(afternoon.total, 5 * 60)
+        XCTAssertEqual(afternoon.available, 60)
+        XCTAssertTrue(afternoon.overloaded)
+        XCTAssertTrue(afternoon.reason.contains("exceeds"))
+    }
+
+    func testOverlappingEventsCountOnceInsideAvailability() {
+        let day = now.day
+        let first = Commitment(id: "a", title: "A", start: day.at(9), end: day.at(10))
+        let second = Commitment(id: "b", title: "B", start: day.at(9, 30), end: day.at(10, 30))
+        let load = Capacity.load(on: day, workStart: 8, workEnd: 18, protectStart: 21, protectEnd: 22,
+                                 commitments: [first, second], estimated: 0)
+        XCTAssertEqual(load.scheduled, 90)
+        XCTAssertEqual(load.conflicts, 1)
+        XCTAssertEqual(load.total, 10 * 60)
+        XCTAssertEqual(load.available, 10 * 60 - 90)
+    }
+
+    func testOvernightWindowsRestDaysAndOverrides() {
+        let calendar = Self.utc
+        let monday = Self.monday
+        let tuesday = calendar.date(byAdding: .day, value: 1, to: monday)!
+        var plan = AvailabilityPlan(windows: [AvailabilityWindow(weekday: 0, start: 22 * 60, end: 2 * 60)])
+        XCTAssertEqual(Capacity.load(on: monday, plan: plan, commitments: [], estimated: 0, calendar: calendar).total, 2 * 60)
+        XCTAssertEqual(Capacity.load(on: tuesday, plan: plan, commitments: [], estimated: 0, calendar: calendar).total, 2 * 60)
+        plan.restDays = 1 << 1
+        let resting = Capacity.load(on: tuesday, plan: plan, commitments: [], estimated: 40, calendar: calendar)
+        XCTAssertEqual(resting.total, 0)
+        XCTAssertEqual(resting.available, 0)
+        XCTAssertTrue(resting.reason.contains("No availability"))
+        plan.restDays = 0
+        plan.overrides = [DayOverride(day: monday, closed: true)]
+        XCTAssertEqual(Capacity.load(on: monday, plan: plan, commitments: [], estimated: 15, calendar: calendar).total, 0)
+    }
+
+    @MainActor func testExportAndImportCopiesRecordsWithNewIdentifiers() throws {
+        let area = LifeArea("Career", "briefcase.fill", 1, position: 0)
+        let project = Project("Launch", area: area)
+        let goal = Goal("Ship", area: area, current: 1, target: 4, unit: "releases")
+        let task = TaskItem("File taxes", area: area, due: now)
+        task.minutes = 25
+        task.project = project
+        task.goal = goal
+        let block = ScheduleBlock("Review", start: now, end: now.addingTimeInterval(1800), area: area)
+        let snapshot = CommandSnapshot(Records(areas: [area], projects: [project], tasks: [task], goals: [goal], blocks: [block]))
+        let data = try JSONEncoder().encode(snapshot)
+        let decoded = try JSONDecoder().decode(CommandSnapshot.self, from: data)
+        let schema = Schema([LifeArea.self, Project.self, TaskItem.self, Goal.self, ScheduleBlock.self])
+        let store = try ModelContainer(for: schema, configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+        decoded.insert(into: store.mainContext)
+        try store.mainContext.save()
+        let tasks = try store.mainContext.fetch(FetchDescriptor<TaskItem>())
+        XCTAssertEqual(tasks.count, 1)
+        XCTAssertEqual(tasks.first?.title, "File taxes")
+        XCTAssertEqual(tasks.first?.minutes, 25)
+        XCTAssertNotEqual(tasks.first?.id, task.id)
+        XCTAssertEqual(tasks.first?.area?.name, "Career")
+        XCTAssertEqual(tasks.first?.project?.title, "Launch")
+        XCTAssertEqual(tasks.first?.goal?.title, "Ship")
+        XCTAssertEqual(try store.mainContext.fetchCount(FetchDescriptor<ScheduleBlock>()), 1)
+    }
+
+    private static var utc: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }
+
+    private static var monday: Date {
+        utc.date(from: DateComponents(timeZone: utc.timeZone, year: 2026, month: 1, day: 12))!
+    }
+}

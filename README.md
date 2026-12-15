@@ -1,0 +1,41 @@
+# Command
+
+Offline personal planner for iOS 18+. Open `Command.xcodeproj`, choose the shared Command scheme and an iPhone simulator, and run. No account, external service, or package installation is required. Select a development team for a physical device.
+
+## Architecture and data relationships
+
+- SwiftUI tabs own independent navigation stacks. SwiftData queries provide live collections. View models derive the daily briefing and weekly report, coordinate edits and manage the focus clock. Editors use temporary state so Cancel never mutates a record.
+- LifeArea is the organizational root and can be a strategic priority, ongoing responsibility, or hobby. Project, Goal, TaskItem and ScheduleBlock have optional area relationships. A task can link to one project and one goal in its area, or stand alone. Projects have a status of active, paused, completed, or parked, plus ordered milestones. Tasks store ordered subtasks. Areas keep notes and resources. Goals track measurable progress in user-defined units and can be pinned to Today.
+- InboxItem stores a task, idea, note, or reminder until it is converted, scheduled, archived, or parked. Paused, completed, parked, and archived work stays out of active recommendations. Historical completions remain available to Review. Daily capacity is calculated from working hours, protected time, commitments, and task estimates.
+- A completion retains the original TaskItem and creates one new occurrence for repeating work. Recurrence uses local calendar arithmetic, skipping missed instances. ScheduleBlock uses half-open intervals so adjacent meetings do not conflict. EventKit events are read-only, transient overlays. FocusSession stores actual elapsed seconds and its intended end to survive suspension and relaunch.
+- Services isolate ranking, date arithmetic, local notifications, EventKit and first-run fixtures. Permissions are optional and requested in context. The app never syncs or sends data to a server. Sample records are tagged separately from user entries; remove them in Today → Settings.
+- Unit tests exercise the domain services and persistence behavior. Each UI test uses its own named on-disk store, retained across relaunches within that test.
+
+## V1.2 execution engine
+
+Deterministic Swift rules over the local store. No model, network, or external API is involved.
+
+- Affected files: `Records.swift`, `Planning.swift`, `Workspace.swift`, `CommandApp.swift`, `FirstRun.swift`, and the Today, Areas, Plan, Review, task, and focus views.
+- New records: `DailyPlan` stores the ordered task IDs for one day. `Routine` stores a reusable checklist and its cadence. `RoutineLog` stores completion for a routine on a day. `TaskItem` gains an optional planned start, plan order, delegate name, and shelved flag. `FocusSession` stores the task it measured. `LifeArea` can be pinned. New properties have defaults, so an existing store migrates without copying or deleting records.
+- Relationships: a daily plan refers to tasks by ID. A routine optionally belongs to an area. A log refers to a routine by ID. Delegated and shelved tasks remain stored and leave the active ranking. Routine logs never change goal values.
+- Shared source of truth: `Ledger` decides which tasks belong to a day. `Capacity` calculates remaining open minutes, scheduled minutes inside and outside working hours, overlaps, and free windows. `Ranking` orders open tasks and explains each suggestion. `WeeklyReport` keeps measured focus separate from estimated task minutes and scheduled blocks.
+- Risks: a saved plan is authoritative for that day, so a newly due task is appended rather than hidden. Strategic classification adds a small rank bonus and cannot outrank an overdue or critical task. Reordering areas is per classification group.
+- Acceptance: remaining availability shrinks as the day passes and as events are added; focus time is not added to task estimates; Today, the briefing, and Review use the same committed-task count; a saved daily plan and a completed routine survive relaunch.
+
+## V1.3 personal readiness
+
+Audit before this release: the five tabs, SwiftData models, and V1.2 services were in place and covered by tests. Availability was still one work window for every day. Saving a daily plan wrote planned times without asking. Rescheduling also changed the deadline. Settings could not name the person, export data, or describe a real week. Calendar access was read-only and optional, which stays. No button was left without an action. New fields are not required in the store; availability, profile, and appearance live in UserDefaults so an existing store opens unchanged.
+
+- AvailabilityPlan stores repeating windows, a rest-day mask, and date overrides. Professional, personal, and strategic windows are open time. Protected windows and protected commitments remove time. Overlapping windows and events are painted once. Overnight windows contribute to both calendar days. Remaining time starts at the current minute.
+- A saved daily plan stores task order only. Placing a task in a window sets its planned time and leaves the deadline alone. Nothing moves unless the user chooses Tomorrow, Pick time, or a window.
+- First launch with an empty store offers four optional steps: areas, classification, availability, and permissions, then an empty workspace or demonstration data. Skip creates the default areas and no examples. Existing stores skip onboarding. Removing demonstration data deletes only records marked as examples.
+- Settings adds the display name, availability, appearance, calendar choice, export, and import. Import adds a copy after confirmation and does not delete local records.
+
+## Using Command
+
+- Tap the Focus ring on Today to start a session. Tap the ellipsis to change your daily target, manage access or remove sample data.
+- Use View all for the complete task library, including unscheduled tasks. Swipe right on a task to complete or reopen it. Repeating tasks create the next occurrence when completed.
+- Swipe an area to archive it. Use Edit to reorder areas. Swipe a project to add a linked task or move the project to the parking lot.
+- Capture saves to the inbox first. Use the item menu to turn an entry into a task, reminder or parked project.
+- Plan shows time blocks and task deadlines separately. With optional Calendar access, existing events are overlaid without importing or modifying them. Command schedules the nearest 64 local alerts, including any running focus timer, and refreshes the queue as work changes.
+- Review reports completions, deadlines still open, and focus for the selected week. Goals show their current measured values.

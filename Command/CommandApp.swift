@@ -1,0 +1,175 @@
+import SwiftUI
+import SwiftData
+import EventKit
+
+enum AppLaunch {
+    static var storeName: String {
+        if let id = ProcessInfo.processInfo.environment["COMMAND_UI_STORE"], UUID(uuidString: id) != nil {
+            return "UITest-\(id)"
+        }
+        return "Command"
+    }
+    static var onboardingKey: String { "onboardingComplete.\(storeName)" }
+    static var onboardingComplete: Bool {
+        get { UserDefaults.standard.bool(forKey: onboardingKey) }
+        set { UserDefaults.standard.set(newValue, forKey: onboardingKey) }
+    }
+    static var showsOnboarding: Bool { ProcessInfo.processInfo.environment["COMMAND_ONBOARDING"] == "1" }
+}
+
+@main
+struct CommandApp: App {
+    @State private var workspace: Workspace?
+    private let container: ModelContainer?
+    private let failure: String?
+
+    init() {
+        do {
+            let testID = ProcessInfo.processInfo.environment["COMMAND_UI_STORE"].flatMap(UUID.init(uuidString:))
+            let schema = Schema([LifeArea.self, Project.self, TaskItem.self, Goal.self, ScheduleBlock.self,
+                                 FocusSession.self, InboxItem.self, DailyPlan.self, Routine.self, RoutineLog.self])
+            let name = testID.map { "UITest-\($0.uuidString)" } ?? "Command"
+            let config = ModelConfiguration(name, schema: schema, cloudKitDatabase: .none)
+            let store = try ModelContainer(for: schema, configurations: [config])
+            let areaCount = try store.mainContext.fetchCount(FetchDescriptor<LifeArea>())
+            if testID != nil && AppLaunch.showsOnboarding && areaCount == 0 {
+                // A UI test is exercising first launch. Leave the store empty.
+            } else if areaCount > 0 {
+                AppLaunch.onboardingComplete = true
+                try FirstRun.prepare(store.mainContext, examples: false)
+            } else if testID != nil {
+                try FirstRun.prepare(store.mainContext, examples: false)
+                AppLaunch.onboardingComplete = true
+            }
+            try FirstRun.reconcile(store.mainContext)
+            container = store
+            failure = nil
+            _workspace = State(initialValue: Workspace(store.mainContext))
+        } catch {
+            container = nil
+            failure = error.localizedDescription
+        }
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            if let container, let workspace {
+                CommandTabs()
+                    .environment(workspace)
+                    .modelContainer(container)
+                    .tint(.command)
+            } else {
+                ContentUnavailableView("Couldn’t open Command", systemImage: "externaldrive.badge.exclamationmark",
+                                       description: Text(failure ?? "Try reopening the app."))
+            }
+        }
+    }
+}
+
+struct CommandTabs: View {
+    @Environment(Workspace.self) private var workspace
+    @Environment(\.scenePhase) private var phase
+    @Query(sort: \LifeArea.position) private var areas: [LifeArea]
+    @Query(sort: \Project.title) private var projects: [Project]
+    @Query(sort: \TaskItem.created, order: .reverse) private var tasks: [TaskItem]
+    @Query(sort: \Goal.title) private var goals: [Goal]
+    @Query(sort: \ScheduleBlock.start) private var blocks: [ScheduleBlock]
+    @Query(sort: \FocusSession.start, order: .reverse) private var sessions: [FocusSession]
+    @Query(sort: \InboxItem.created, order: .reverse) private var inbox: [InboxItem]
+    @Query(sort: \DailyPlan.day) private var plans: [DailyPlan]
+    @Query(sort: \Routine.title) private var routines: [Routine]
+    @Query(sort: \RoutineLog.day) private var logs: [RoutineLog]
+    @State private var tab = 0
+    @AppStorage("appearance") private var appearance = 0
+
+    var body: some View {
+        @Bindable var workspace = workspace
+        let data = Records(areas: areas, projects: projects, tasks: tasks, goals: goals, blocks: blocks,
+                           sessions: sessions, inbox: inbox, plans: plans, routines: routines, logs: logs,
+                           events: workspace.calendar.events, now: workspace.now)
+        let alerts = data.alerts
+        Group {
+        if areas.isEmpty && !AppLaunch.onboardingComplete {
+            OnboardingView()
+        } else {
+        TabView(selection: $tab) {
+            Tab("Today", systemImage: "sun.max.fill", value: 0) {
+                NavigationStack { TodayView(tab: $tab) }
+            }
+            Tab("Areas", systemImage: "square.grid.2x2.fill", value: 1) {
+                NavigationStack { AreasView() }
+            }
+            Tab("Capture", systemImage: "plus.circle.fill", value: 2) {
+                NavigationStack { CaptureView() }
+            }
+            Tab("Plan", systemImage: "calendar", value: 3) {
+                NavigationStack { PlanView() }
+            }
+            Tab("Review", systemImage: "chart.bar.fill", value: 4) {
+                NavigationStack { ReviewView() }
+            }
+        }
+        }
+        }
+        .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
+        .sheet(item: $workspace.editor) { editor in
+            NavigationStack {
+                switch editor {
+                case let .task(task, area, project, inbox, date):
+                    TaskEditor(task: task, area: area, project: project, inbox: inbox, date: date)
+                case let .area(area): AreaEditor(area: area)
+                case let .project(project, area, inbox, status):
+                    ProjectEditor(project: project, area: area, inbox: inbox, status: status)
+                case let .goal(goal, area): GoalEditor(goal: goal, area: area)
+                case let .block(block, day, title, protected):
+                    BlockEditor(block: block, day: day, suggested: title, protected: protected)
+                case let .inbox(item): InboxOrganizer(item: item)
+                case .focus: FocusView()
+                case .settings: SettingsView()
+                case .dayPlan: DayPlannerView()
+                case let .routine(routine, area): RoutineEditor(routine: routine, area: area)
+                }
+            }
+            .modifier(SaveAlert(presentedInSheet: true))
+        }
+        .modifier(SaveAlert(presentedInSheet: false))
+        .environment(\.records, data)
+        .sensoryFeedback(.success, trigger: workspace.feedback)
+        .task(id: phase) {
+            guard phase == .active else { return }
+            workspace.calendar.refresh()
+            await workspace.reminders.updateStatus()
+            while !Task.isCancelled {
+                workspace.now = .now
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
+        .task(id: data.running?.end) {
+            guard let end = data.running?.end else { return }
+            do {
+                try await Task.sleep(for: .seconds(max(0, end.timeIntervalSinceNow)))
+                workspace.now = .now
+            } catch { return }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in
+            if workspace.calendar.enabled { workspace.calendar.refresh() }
+        }
+        .onChange(of: workspace.calendar.selectedDay) { workspace.calendar.refresh() }
+        .onChange(of: workspace.now.day) { workspace.calendar.refresh() }
+        .task(id: workspace.reminders.status == .authorized ? alerts : []) {
+            await workspace.reminders.sync(alerts)
+        }
+    }
+}
+
+private struct SaveAlert: ViewModifier {
+    @Environment(Workspace.self) var workspace
+    let presentedInSheet: Bool
+    func body(content: Content) -> some View {
+        content.alert("Couldn’t save changes", isPresented: Binding(get: {
+            workspace.error != nil && (workspace.editor != nil) == presentedInSheet
+        }, set: { if !$0 { workspace.error = nil } })) {
+            Button("OK") { workspace.error = nil }
+        } message: { Text(workspace.error ?? "") }
+    }
+}

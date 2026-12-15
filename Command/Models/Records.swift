@@ -1,0 +1,238 @@
+import Foundation
+import SwiftData
+
+enum Priority: Int, Codable, CaseIterable {
+    case low, normal, high, critical
+    var name: String { ["Low", "Normal", "High", "Critical"][rawValue] }
+}
+
+enum Cadence: String, Codable, CaseIterable {
+    case never, daily, weekly, monthly, yearly
+}
+
+enum ProjectStatus: String, Codable, CaseIterable {
+    case active, paused, completed, parked
+    var name: String { ["Active", "Paused", "Completed", "Parked"][index] }
+    var schedulesWork: Bool { self == .active }
+    private var index: Int { Self.allCases.firstIndex(of: self) ?? 0 }
+}
+
+enum WorkRole: String, Codable, CaseIterable {
+    case strategic, ongoing, hobby
+    var name: String { ["Strategic priority", "Ongoing responsibility", "Hobby or exploration"][index] }
+    private var index: Int { Self.allCases.firstIndex(of: self) ?? 0 }
+}
+
+enum CaptureKind: String, Codable, CaseIterable {
+    case task, idea, note, reminder
+    var name: String { rawValue.capitalized }
+    var symbol: String { ["checklist", "lightbulb", "note.text", "bell"][index] }
+    private var index: Int { Self.allCases.firstIndex(of: self) ?? 0 }
+}
+
+struct StepItem: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var title: String
+    var done = false
+}
+
+@Model final class LifeArea {
+    var id = UUID()
+    var name: String
+    var symbol: String
+    var colorIndex: Int
+    var position: Int
+    var archived = false
+    var notes = ""
+    var resources = ""
+    var roleRaw = WorkRole.ongoing.rawValue
+    var pinned = false
+    var created = Date()
+    var role: WorkRole {
+        get { WorkRole(rawValue: roleRaw) ?? .ongoing }
+        set { roleRaw = newValue.rawValue }
+    }
+
+    init(_ name: String, _ symbol: String, _ colorIndex: Int, position: Int) {
+        self.name = name
+        self.symbol = symbol
+        self.colorIndex = colorIndex
+        self.position = position
+    }
+}
+
+@Model final class Project {
+    var id = UUID()
+    var title: String
+    var area: LifeArea?
+    var notes = ""
+    var parked = false
+    var statusRaw = ProjectStatus.active.rawValue
+    var roleRaw = WorkRole.ongoing.rawValue
+    var milestones: [StepItem] = []
+    var status: ProjectStatus {
+        get {
+            if parked && statusRaw == ProjectStatus.active.rawValue { return .parked }
+            return ProjectStatus(rawValue: statusRaw) ?? .active
+        }
+        set {
+            statusRaw = newValue.rawValue
+            parked = newValue == .parked
+        }
+    }
+    var role: WorkRole {
+        get { WorkRole(rawValue: roleRaw) ?? .ongoing }
+        set { roleRaw = newValue.rawValue }
+    }
+    var sample = false
+    @Relationship(deleteRule: .nullify, inverse: \TaskItem.project) var tasks: [TaskItem] = []
+
+    init(_ title: String, area: LifeArea? = nil) {
+        self.title = title
+        self.area = area
+    }
+}
+
+@Model final class Goal {
+    var id = UUID()
+    var title: String
+    var area: LifeArea?
+    var current: Double
+    var target: Double
+    var unit: String
+    var pinned = false
+    var sample = false
+    @Relationship(deleteRule: .nullify, inverse: \TaskItem.goal) var tasks: [TaskItem] = []
+
+    init(_ title: String, area: LifeArea, current: Double = 0, target: Double = 100, unit: String = "%") {
+        self.title = title
+        self.area = area
+        self.current = current
+        self.target = target
+        self.unit = unit
+    }
+    var progress: Double { Metrics.fraction(current, target) }
+}
+
+@Model final class TaskItem {
+    var id = UUID()
+    var title: String
+    var notes = ""
+    var created = Date()
+    var due: Date?
+    var completed: Date?
+    var priority: Priority = Priority.normal
+    var minutes = 30
+    var cadence: Cadence = Cadence.never
+    var notify = false
+    var steps: [StepItem] = []
+    var area: LifeArea?
+    var project: Project?
+    var goal: Goal?
+    var predecessor: UUID?
+    var planned: Date?
+    var planOrder = 0
+    var delegatedTo = ""
+    var shelved = false
+    var sample = false
+
+    init(_ title: String, area: LifeArea? = nil, due: Date? = nil) {
+        self.title = title
+        self.area = area
+        self.due = due
+    }
+
+    var active: Bool { area?.archived != true && (project?.status.schedulesWork ?? true) }
+    var waiting: Bool { shelved || !delegatedTo.trimmed.isEmpty }
+    var open: Bool { active && completed == nil && !waiting }
+    var classification: WorkRole { project?.role ?? area?.role ?? .ongoing }
+}
+
+@Model final class ScheduleBlock {
+    var id = UUID()
+    var title: String
+    var start: Date
+    var end: Date
+    var area: LifeArea?
+    var protected = false
+    var sample = false
+
+    init(_ title: String, start: Date, end: Date, area: LifeArea? = nil) {
+        self.title = title
+        self.start = start
+        self.end = end
+        self.area = area
+    }
+}
+
+@Model final class FocusSession {
+    var id = UUID()
+    var start: Date
+    var end: Date
+    var subject: String
+    var taskID: UUID?
+    var area: LifeArea?
+    var sample = false
+
+    init(start: Date, end: Date, subject: String = "Focus", area: LifeArea? = nil) {
+        self.start = start
+        self.end = end
+        self.subject = subject
+        self.area = area
+    }
+}
+
+@Model final class InboxItem {
+    var id = UUID()
+    var text: String
+    var created = Date()
+    var kindRaw = CaptureKind.idea.rawValue
+    var archived = false
+    var area: LifeArea?
+    var sample = false
+    var kind: CaptureKind {
+        get { CaptureKind(rawValue: kindRaw) ?? .idea }
+        set { kindRaw = newValue.rawValue }
+    }
+
+    init(_ text: String, kind: CaptureKind = .idea) {
+        self.text = text
+        self.kind = kind
+    }
+}
+
+@Model final class DailyPlan {
+    var id = UUID()
+    var day: Date
+    var taskIDs: [UUID] = []
+
+    init(day: Date) { self.day = day }
+}
+
+@Model final class Routine {
+    var id = UUID()
+    var title: String
+    var area: LifeArea?
+    var cadence: Cadence = Cadence.daily
+    var weekdays = 0
+    var steps: [StepItem] = []
+    var sample = false
+
+    init(_ title: String, area: LifeArea? = nil) {
+        self.title = title
+        self.area = area
+    }
+}
+
+@Model final class RoutineLog {
+    var id = UUID()
+    var routineID: UUID
+    var day: Date
+    var doneIDs: [UUID] = []
+    var finished: Date?
+
+    init(routineID: UUID, day: Date) {
+        self.routineID = routineID
+        self.day = day
+    }
+}

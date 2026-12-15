@@ -1,0 +1,400 @@
+import SwiftUI
+import SwiftData
+
+struct Records {
+    var areas: [LifeArea] = []
+    var projects: [Project] = []
+    var tasks: [TaskItem] = []
+    var goals: [Goal] = []
+    var blocks: [ScheduleBlock] = []
+    var sessions: [FocusSession] = []
+    var inbox: [InboxItem] = []
+    var plans: [DailyPlan] = []
+    var routines: [Routine] = []
+    var logs: [RoutineLog] = []
+    var events: [Commitment] = []
+    var now = Date()
+
+    var activeAreas: [LifeArea] { areas.filter { !$0.archived } }
+    var activeGoals: [Goal] { goals.filter { $0.area?.archived != true } }
+    var ordered: [TaskItem] { Ranking.ordered(tasks, now: now) }
+    var deadlines: [TaskItem] { tasks.filter { $0.open && $0.due != nil }.sorted { $0.due! < $1.due! } }
+    var running: FocusSession? { sessions.first { $0.start <= now && $0.end > now } }
+    var schedule: [Commitment] {
+        (blocks.filter { $0.area?.archived != true }.map(Commitment.local) + events).sorted { $0.start < $1.start }
+    }
+    func agenda(_ day: Date) -> [Commitment] {
+        let interval = DateInterval(start: day.day, end: day.day.days(1))
+        return schedule.filter { interval.overlaps($0.start, $0.end) }
+    }
+    var alerts: [AlertRequest] {
+        var requests = deadlines.compactMap { task -> AlertRequest? in
+            guard task.notify, let due = task.due, due > now else { return nil }
+            return AlertRequest(id: task.id.uuidString, title: task.title, date: due)
+        }
+        if let running {
+            requests.insert(AlertRequest(id: "focus", title: "Focus complete · \(running.subject)", date: running.end), at: 0)
+        }
+        return requests
+    }
+    var hasSamples: Bool {
+        tasks.contains(where: \.sample) || projects.contains(where: \.sample) || goals.contains(where: \.sample)
+            || blocks.contains(where: \.sample) || sessions.contains(where: \.sample) || inbox.contains(where: \.sample)
+    }
+    var openInbox: [InboxItem] { inbox.filter { !$0.archived } }
+    var pinnedGoals: [Goal] { activeGoals.filter(\.pinned) }
+
+    func committed(on day: Date) -> [TaskItem] {
+        Ledger.committed(tasks: tasks, plans: plans, on: day)
+    }
+
+    func estimatedMinutes(on day: Date) -> Int {
+        committed(on: day).filter { $0.completed == nil }.reduce(0) {
+            $0 + Ledger.remainingEstimate($1, sessions: sessions, on: day, now: now)
+        }
+    }
+
+    func load(on day: Date) -> DayLoad {
+        Capacity.load(on: day, plan: AvailabilityStore.current, commitments: agenda(day),
+                      estimated: estimatedMinutes(on: day), asOf: day.day == now.day ? now : nil)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var records = Records()
+}
+
+struct Briefing {
+    let priorities: [TaskItem]
+    let overdue: [TaskItem]
+    let upcoming: [TaskItem]
+    let done: [TaskItem]
+    let total: Int
+    let focus: Int
+    let strategy: Double
+    let next: [Commitment]
+    let load: DayLoad
+    let pinned: [Goal]
+
+    init(_ data: Records) {
+        let day = DateInterval(start: data.now.day, end: data.now.day.days(1))
+        let ranked = data.ordered
+        priorities = Array(ranked.prefix(3))
+        let due = data.deadlines
+        overdue = due.filter { $0.due! < data.now }
+        upcoming = due.filter { $0.due! >= data.now && $0.due! < day.end.days(2) }
+        let committed = data.committed(on: data.now)
+        done = committed.filter { $0.completed != nil }
+        total = committed.count
+        focus = Metrics.focusSeconds(data.sessions, in: day, now: data.now) / 60
+        let goals = data.activeGoals
+        strategy = Metrics.fraction(goals.map(\.progress).reduce(0, +), Double(goals.count))
+        next = data.agenda(data.now).filter { $0.end > data.now }
+        load = data.load(on: data.now)
+        pinned = data.pinnedGoals
+    }
+}
+
+struct WeeklyReport {
+    let completed: [TaskItem]
+    let unfinished: [TaskItem]
+    let focus: Int
+    let neglected: [LifeArea]
+    let counts: [Int]
+    let allocation: [(name: String, minutes: Int)]
+    let planned: Int
+    let actual: Int
+    let estimatedDone: Int
+    let scheduled: Int
+    let neglectedGoals: [Goal]
+    let overdue: [TaskItem]
+
+    init(_ data: Records, week: DateInterval) {
+        let done = data.tasks.filter { week.includes($0.completed) }
+        completed = done.sorted { $0.completed! > $1.completed! }
+        unfinished = data.deadlines.filter { week.includes($0.due) }
+        focus = Metrics.focusSeconds(data.sessions, in: week, now: data.now) / 60
+        neglected = data.activeAreas.filter { area in
+            let hasWork = data.tasks.contains { $0.area == area && $0.open && ($0.due ?? .distantPast) < week.end }
+                || data.activeGoals.contains { $0.area == area && $0.progress < 1 }
+                || data.projects.contains { $0.area == area && ($0.status == .active || $0.status == .paused) }
+            return area.created < week.end && hasWork && !done.contains { $0.area == area }
+                && !data.sessions.contains { $0.area == area && week.overlaps($0.start, min(data.now, $0.end)) }
+        }
+        counts = (0..<7).map { offset in
+            let day = week.start.days(offset)
+            return done.filter { Calendar.current.isDate($0.completed!, inSameDayAs: day) }.count
+        }
+        allocation = data.activeAreas.map { area in
+            let blocked = data.blocks.filter { $0.area == area }.reduce(0) { sum, block in
+                sum + Self.clipped(block.start, block.end, to: week)
+            }
+            return (area.name, blocked)
+        }.filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }
+        let due = data.tasks.filter { week.includes($0.due) }
+        scheduled = data.blocks.reduce(0) { $0 + Self.clipped($1.start, $1.end, to: week) }
+        planned = due.reduce(0) { $0 + $1.minutes }
+        actual = focus
+        estimatedDone = done.reduce(0) { $0 + $1.minutes }
+        neglectedGoals = Strategy.inactiveGoals(data.activeGoals, tasks: done, sessions: data.sessions, within: week, now: data.now)
+        overdue = data.deadlines.filter { $0.due! < min(data.now, week.end) }
+    }
+
+    private static func clipped(_ start: Date, _ end: Date, to week: DateInterval) -> Int {
+        let lower = max(start, week.start)
+        let upper = min(end, week.end)
+        return max(0, Int(upper.timeIntervalSince(lower) / 60))
+    }
+}
+
+enum Editor: Identifiable {
+    case task(TaskItem? = nil, area: LifeArea? = nil, project: Project? = nil, inbox: InboxItem? = nil, date: Date? = nil)
+    case area(LifeArea? = nil)
+    case project(Project? = nil, area: LifeArea? = nil, inbox: InboxItem? = nil, status: ProjectStatus = .active)
+    case goal(Goal? = nil, area: LifeArea)
+    case block(ScheduleBlock? = nil, day: Date, title: String = "", protected: Bool = false)
+    case inbox(InboxItem)
+    case focus, settings, dayPlan
+    case routine(Routine? = nil, area: LifeArea? = nil)
+    var id: String {
+        switch self {
+        case .task: "task"
+        case .area: "area"
+        case .project: "project"
+        case .goal: "goal"
+        case .block: "block"
+        case .inbox: "inbox"
+        case .focus: "focus"
+        case .settings: "settings"
+        case .dayPlan: "dayPlan"
+        case .routine: "routine"
+        }
+    }
+}
+
+@Observable @MainActor final class Workspace {
+    let context: ModelContext
+    let calendar = CalendarService()
+    let reminders = ReminderService()
+    var editor: Editor?
+    var error: String?
+    var now = Date()
+    var feedback = 0
+
+    init(_ context: ModelContext) { self.context = context }
+
+    @discardableResult func save(close: Bool = false) -> Bool {
+        do {
+            try context.save()
+            now = .now
+            if close { editor = nil }
+            return true
+        } catch {
+            context.rollback()
+            self.error = error.localizedDescription
+            return false
+        }
+    }
+
+    func remove(_ item: any PersistentModel, close: Bool = false) {
+        context.delete(item)
+        save(close: close)
+    }
+
+    func toggle(_ task: TaskItem, in data: Records) {
+        if task.completed == nil {
+            let date = Date()
+            task.completed = date
+            if let next = Recurrence.next(task, after: date) { context.insert(next) }
+        } else {
+            if let next = data.tasks.first(where: { $0.predecessor == task.id }) {
+                guard next.completed == nil else {
+                    error = "Reopen the latest completion in this series first."
+                    return
+                }
+                context.delete(next)
+            }
+            task.completed = nil
+        }
+        if save() { feedback += 1 }
+    }
+
+    func removeExamples(_ data: Records) {
+        data.tasks.filter(\.sample).forEach { context.delete($0) }
+        data.projects.filter(\.sample).forEach { context.delete($0) }
+        data.goals.filter(\.sample).forEach { context.delete($0) }
+        data.blocks.filter(\.sample).forEach { context.delete($0) }
+        data.sessions.filter(\.sample).forEach { context.delete($0) }
+        data.inbox.filter(\.sample).forEach { context.delete($0) }
+        save()
+    }
+
+    func file(_ item: InboxItem, as task: TaskItem) {
+        context.insert(task)
+        context.delete(item)
+        save(close: true)
+    }
+
+    func file(_ item: InboxItem, as project: Project) {
+        context.insert(project)
+        context.delete(item)
+        save(close: true)
+    }
+
+    func savePlan(_ tasks: [TaskItem], on day: Date, plans: [DailyPlan]) {
+        let start = day.day
+        let plan = plans.first { $0.day == start } ?? DailyPlan(day: start)
+        if plan.modelContext == nil { context.insert(plan) }
+        plan.taskIDs = tasks.map(\.id)
+        for (index, task) in tasks.enumerated() { task.planOrder = index }
+        save(close: true)
+    }
+
+    func place(_ task: TaskItem, at date: Date) {
+        task.planned = date
+        save()
+    }
+
+    func reschedule(_ task: TaskItem, to date: Date, plans: [DailyPlan]) {
+        task.planned = date
+        task.shelved = false
+        for plan in plans where plan.day != date.day && plan.taskIDs.contains(task.id) {
+            plan.taskIDs.removeAll { $0 == task.id }
+        }
+        save()
+    }
+
+    func delegate(_ task: TaskItem, to person: String) {
+        task.delegatedTo = person.trimmed
+        save()
+    }
+
+    func shelve(_ task: TaskItem) {
+        task.shelved = true
+        save()
+    }
+
+    func toggleRoutineStep(_ routine: Routine, step: UUID, on day: Date, logs: [RoutineLog]) {
+        let entry = logs.first { $0.routineID == routine.id && $0.day == day.day } ?? RoutineLog(routineID: routine.id, day: day.day)
+        if entry.modelContext == nil { context.insert(entry) }
+        if let index = entry.doneIDs.firstIndex(of: step) { entry.doneIDs.remove(at: index) }
+        else { entry.doneIDs.append(step) }
+        entry.finished = Set(entry.doneIDs).isSuperset(of: routine.steps.map(\.id)) && !routine.steps.isEmpty ? Date() : nil
+        save()
+    }
+
+    func fileNote(_ item: InboxItem, in area: LifeArea) {
+        InboxRouting.appendNote(from: item, to: area)
+        context.delete(item)
+        save(close: true)
+    }
+
+    func exportData(_ data: Records) throws -> Data {
+        try JSONEncoder().encode(CommandSnapshot(data))
+    }
+
+    func importData(_ data: Data) throws {
+        let snapshot = try JSONDecoder().decode(CommandSnapshot.self, from: data)
+        snapshot.insert(into: context)
+        if !save() { throw CocoaError(.fileWriteUnknown) }
+    }
+}
+
+struct CommandSnapshot: Codable {
+    struct Area: Codable {
+        var source: UUID; var name: String; var symbol: String; var colorIndex: Int; var position: Int
+        var archived: Bool; var notes: String; var resources: String; var role: String; var pinned: Bool
+    }
+    struct ProjectItem: Codable {
+        var source: UUID; var title: String; var notes: String; var status: String; var role: String
+        var area: UUID?; var milestones: [StepItem]
+    }
+    struct GoalItem: Codable {
+        var source: UUID; var title: String; var current: Double; var target: Double; var unit: String
+        var pinned: Bool; var area: UUID?
+    }
+    struct TaskRecord: Codable {
+        var source: UUID; var title: String; var notes: String; var minutes: Int; var priority: Int
+        var due: Date?; var planned: Date?; var cadence: String; var notify: Bool; var steps: [StepItem]
+        var area: UUID?; var project: UUID?; var goal: UUID?; var completed: Date?
+        var shelved: Bool; var delegatedTo: String
+    }
+    struct BlockItem: Codable {
+        var title: String; var start: Date; var end: Date; var protected: Bool; var area: UUID?
+    }
+    var areas: [Area]; var projects: [ProjectItem]; var goals: [GoalItem]; var tasks: [TaskRecord]; var blocks: [BlockItem]
+
+    init(_ data: Records) {
+        areas = data.areas.map {
+            Area(source: $0.id, name: $0.name, symbol: $0.symbol, colorIndex: $0.colorIndex, position: $0.position,
+                 archived: $0.archived, notes: $0.notes, resources: $0.resources, role: $0.role.rawValue, pinned: $0.pinned)
+        }
+        projects = data.projects.map {
+            ProjectItem(source: $0.id, title: $0.title, notes: $0.notes, status: $0.status.rawValue, role: $0.role.rawValue,
+                        area: $0.area?.id, milestones: $0.milestones)
+        }
+        goals = data.goals.map {
+            GoalItem(source: $0.id, title: $0.title, current: $0.current, target: $0.target, unit: $0.unit, pinned: $0.pinned, area: $0.area?.id)
+        }
+        tasks = data.tasks.map {
+            TaskRecord(source: $0.id, title: $0.title, notes: $0.notes, minutes: $0.minutes, priority: $0.priority.rawValue,
+                       due: $0.due, planned: $0.planned, cadence: $0.cadence.rawValue, notify: $0.notify, steps: $0.steps,
+                       area: $0.area?.id, project: $0.project?.id, goal: $0.goal?.id, completed: $0.completed,
+                       shelved: $0.shelved, delegatedTo: $0.delegatedTo)
+        }
+        blocks = data.blocks.map { BlockItem(title: $0.title, start: $0.start, end: $0.end, protected: $0.protected, area: $0.area?.id) }
+    }
+
+    func insert(into context: ModelContext) {
+        var areasBySource: [UUID: LifeArea] = [:]
+        var projectsBySource: [UUID: Project] = [:]
+        var goalsBySource: [UUID: Goal] = [:]
+        for item in areas {
+            let area = LifeArea(item.name, item.symbol, item.colorIndex, position: item.position)
+            area.archived = item.archived
+            area.notes = item.notes
+            area.resources = item.resources
+            area.role = WorkRole(rawValue: item.role) ?? .ongoing
+            area.pinned = item.pinned
+            context.insert(area)
+            areasBySource[item.source] = area
+        }
+        for item in projects {
+            let project = Project(item.title, area: item.area.flatMap { areasBySource[$0] })
+            project.notes = item.notes
+            project.status = ProjectStatus(rawValue: item.status) ?? .active
+            project.role = WorkRole(rawValue: item.role) ?? .ongoing
+            project.milestones = item.milestones
+            context.insert(project)
+            projectsBySource[item.source] = project
+        }
+        for item in goals {
+            guard let area = item.area.flatMap({ areasBySource[$0] }) else { continue }
+            let goal = Goal(item.title, area: area, current: item.current, target: item.target, unit: item.unit)
+            goal.pinned = item.pinned
+            context.insert(goal)
+            goalsBySource[item.source] = goal
+        }
+        for item in tasks {
+            let task = TaskItem(item.title, area: item.area.flatMap { areasBySource[$0] }, due: item.due)
+            task.notes = item.notes
+            task.minutes = item.minutes
+            task.priority = Priority(rawValue: item.priority) ?? .normal
+            task.planned = item.planned
+            task.cadence = Cadence(rawValue: item.cadence) ?? .never
+            task.notify = item.notify
+            task.steps = item.steps.map { StepItem(title: $0.title, done: $0.done) }
+            task.project = item.project.flatMap { projectsBySource[$0] }
+            task.goal = item.goal.flatMap { goalsBySource[$0] }
+            task.completed = item.completed
+            task.shelved = item.shelved
+            task.delegatedTo = item.delegatedTo
+            context.insert(task)
+        }
+        for item in blocks {
+            let block = ScheduleBlock(item.title, start: item.start, end: item.end, area: item.area.flatMap { areasBySource[$0] })
+            block.protected = item.protected
+            context.insert(block)
+        }
+    }
+}

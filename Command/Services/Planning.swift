@@ -1,0 +1,456 @@
+import Foundation
+
+extension Date {
+    func days(_ count: Int) -> Date {
+        Calendar.current.date(byAdding: .day, value: count, to: self) ?? self
+    }
+    var day: Date { Calendar.current.startOfDay(for: self) }
+    var week: DateInterval { Calendar.current.dateInterval(of: .weekOfYear, for: self)! }
+    func at(_ hour: Int, _ minute: Int = 0) -> Date {
+        Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: self) ?? self
+    }
+}
+
+extension DateInterval {
+    func includes(_ date: Date?) -> Bool {
+        guard let date else { return false }
+        return start <= date && date < end
+    }
+
+    func overlaps(_ from: Date, _ to: Date) -> Bool {
+        from < to && from < end && start < to
+    }
+}
+
+enum Ranking {
+    static func score(_ task: TaskItem, now: Date) -> Int {
+        var value = task.priority.rawValue * 20
+        if task.classification == .strategic { value += 6 }
+        if let goal = task.goal, goal.progress < 1 { value += goal.pinned ? 32 : 18 }
+        value += min(12, 180 / max(1, task.minutes))
+        if let deadline = task.due {
+            let hours = deadline.timeIntervalSince(now) / 3600
+            if hours < 0 { value += 110 + min(20, Int(-hours / 24)) }
+            else if hours <= 24 { value += 80 - Int(hours) }
+            else if hours <= 168 { value += 40 - Int(hours / 6) }
+        }
+        return value
+    }
+
+    static func reason(_ task: TaskItem, now: Date) -> String {
+        var parts: [String] = []
+        if let due = task.due, due < now { parts.append("Overdue") }
+        else if let due = task.due, due.timeIntervalSince(now) <= 24 * 3600 { parts.append("Due within a day") }
+        if task.priority == .critical { parts.append("Critical priority") }
+        else if task.priority == .high { parts.append("High priority") }
+        if task.classification == .strategic { parts.append("Strategic priority") }
+        if task.goal?.pinned == true { parts.append("Pinned objective") }
+        if task.minutes <= 30 { parts.append("Short enough for an open window") }
+        return parts.isEmpty ? "Open commitment" : parts.joined(separator: " · ")
+    }
+
+    static func ordered(_ tasks: [TaskItem], now: Date) -> [TaskItem] {
+        tasks.filter(\.open).map { ($0, score($0, now: now)) }.sorted {
+            if $0.1 != $1.1 { return $0.1 > $1.1 }
+            if $0.0.due != $1.0.due { return ($0.0.due ?? .distantFuture) < ($1.0.due ?? .distantFuture) }
+            return $0.0.created < $1.0.created
+        }.map(\.0)
+    }
+}
+
+enum Recurrence {
+    static func next(_ task: TaskItem, after completion: Date, calendar: Calendar = .current) -> TaskItem? {
+        guard let due = task.due else { return nil }
+        let component: Calendar.Component
+        switch task.cadence {
+        case .never: return nil
+        case .daily: component = .day
+        case .weekly: component = .weekOfYear
+        case .monthly: component = .month
+        case .yearly: component = .year
+        }
+        // Offset from the original deadline, not the completion time.
+        var count = max(1, calendar.dateComponents([component], from: due, to: completion).value(for: component) ?? 1)
+        while let date = calendar.date(byAdding: component, value: count, to: due) {
+            if date > completion {
+                let copy = TaskItem(task.title, area: task.area, due: date)
+                copy.priority = task.priority
+                copy.cadence = task.cadence
+                copy.notify = task.notify
+                copy.minutes = task.minutes
+                copy.project = task.project
+                copy.goal = task.goal
+                copy.notes = task.notes
+                copy.steps = task.steps.map { StepItem(title: $0.title) }
+                copy.sample = task.sample
+                copy.predecessor = task.id
+                return copy
+            }
+            count += 1
+        }
+        return nil
+    }
+}
+
+enum Metrics {
+    static func fraction(_ value: Double, _ target: Double) -> Double {
+        target > 0 ? min(1, max(0, value / target)) : 0
+    }
+
+    static func focusSeconds(_ sessions: [FocusSession], in interval: DateInterval, now: Date) -> Int {
+        Int(sessions.reduce(0.0) { sum, session in
+            let start = max(interval.start, session.start)
+            return sum + max(0, min(now, interval.end, session.end).timeIntervalSince(start))
+        })
+    }
+
+    static func duration(_ minutes: Int) -> String {
+        guard minutes >= 60 else { return "\(minutes)m" }
+        return "\(minutes / 60)h" + (minutes % 60 == 0 ? "" : " \(minutes % 60)m")
+    }
+}
+
+struct Commitment: Identifiable {
+    let id: String
+    let title: String
+    let start: Date
+    let end: Date
+    var block: ScheduleBlock?
+    var allDay = false
+    var protected = false
+
+    static func local(_ block: ScheduleBlock) -> Self {
+        Self(id: block.id.uuidString, title: block.title, start: block.start, end: block.end,
+             block: block, protected: block.protected)
+    }
+
+    func conflicts(start from: Date, end to: Date) -> Bool {
+        !allDay && end > start && DateInterval(start: start, end: end).overlaps(from, to)
+    }
+}
+
+enum ScheduleSettings {
+    static var workStart: Int { value("workStart", 8) }
+    static var workEnd: Int { value("workEnd", 18) }
+    static var protectStart: Int { value("protectStart", 21) }
+    static var protectEnd: Int { value("protectEnd", 22) }
+    private static func value(_ key: String, _ fallback: Int) -> Int {
+        UserDefaults.standard.object(forKey: key) as? Int ?? fallback
+    }
+}
+
+enum AvailabilityKind: String, Codable, CaseIterable {
+    case professional, personal, strategic, protected
+    var name: String { ["Professional", "Personal", "Strategic", "Protected"][Self.allCases.firstIndex(of: self) ?? 0] }
+    var opensTime: Bool { self != .protected }
+}
+
+struct AvailabilityWindow: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var weekday: Int
+    var start: Int
+    var end: Int
+    var kind = AvailabilityKind.professional
+}
+
+struct DayOverride: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var day: Date
+    var closed = false
+    var windows: [AvailabilityWindow] = []
+}
+
+struct AvailabilityPlan: Codable, Equatable {
+    var windows: [AvailabilityWindow] = []
+    var overrides: [DayOverride] = []
+    var restDays = 0
+
+    static func legacy(workStart: Int, workEnd: Int, protectStart: Int, protectEnd: Int) -> Self {
+        var windows: [AvailabilityWindow] = []
+        for weekday in 0..<7 {
+            windows.append(AvailabilityWindow(weekday: weekday, start: workStart * 60, end: workEnd * 60, kind: .professional))
+            if protectEnd > protectStart {
+                windows.append(AvailabilityWindow(weekday: weekday, start: protectStart * 60, end: protectEnd * 60, kind: .protected))
+            }
+        }
+        return AvailabilityPlan(windows: windows)
+    }
+
+    func resolved(on day: Date, calendar: Calendar) -> (closed: Bool, windows: [AvailabilityWindow]) {
+        let start = calendar.startOfDay(for: day)
+        if let override = overrides.first(where: { calendar.isDate($0.day, inSameDayAs: start) }) {
+            return (override.closed, override.closed ? [] : override.windows)
+        }
+        let bit = Self.weekdayIndex(start, calendar)
+        if restDays & (1 << bit) != 0 { return (true, []) }
+        return (false, windows.filter { $0.weekday == bit })
+    }
+
+    static func weekdayIndex(_ day: Date, _ calendar: Calendar) -> Int {
+        let weekday = calendar.component(.weekday, from: day)
+        return weekday == 1 ? 6 : weekday - 2
+    }
+}
+
+enum AvailabilityStore {
+    static var current: AvailabilityPlan {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let plan = try? JSONDecoder().decode(AvailabilityPlan.self, from: data) else {
+            return .legacy(workStart: ScheduleSettings.workStart, workEnd: ScheduleSettings.workEnd,
+                           protectStart: ScheduleSettings.protectStart, protectEnd: ScheduleSettings.protectEnd)
+        }
+        return plan
+    }
+
+    static func save(_ plan: AvailabilityPlan) {
+        if let data = try? JSONEncoder().encode(plan) { UserDefaults.standard.set(data, forKey: key) }
+    }
+
+    private static var key: String { "availabilityPlan.\(AppLaunch.storeName)" }
+}
+
+struct DayLoad: Equatable {
+    var workable: Int
+    var available: Int
+    var scheduled: Int
+    var scheduledOutside: Int
+    var allDay: Int
+    var estimated: Int
+    var conflicts: Int
+    var windows: [TimeWindow]
+    var total: Int = 0
+    var overloaded: Bool { estimated > available }
+    var reason: String {
+        if total == 0 { return "No availability is set for this day." }
+        if overloaded {
+            let booked = scheduled > 0 ? " \(Metrics.duration(scheduled)) is already scheduled." : ""
+            return "\(Metrics.duration(estimated)) of unscheduled work exceeds the \(Metrics.duration(available)) still open.\(booked) Today’s availability is \(Metrics.duration(total))."
+        }
+        return "\(Metrics.duration(available)) still open of \(Metrics.duration(total)). \(Metrics.duration(scheduled)) is scheduled and \(Metrics.duration(estimated)) is unscheduled."
+    }
+}
+
+struct TimeWindow: Equatable, Identifiable {
+    var start: Date
+    var end: Date
+    var id: Date { start }
+    var minutes: Int { max(0, Int(end.timeIntervalSince(start) / 60)) }
+}
+
+enum Capacity {
+    static func load(on day: Date, workStart: Int, workEnd: Int, protectStart: Int, protectEnd: Int,
+                     commitments: [Commitment], estimated: Int, asOf: Date? = nil, calendar: Calendar = .current) -> DayLoad {
+        guard workEnd > workStart, workStart >= 0, workEnd <= 24 else {
+            return DayLoad(workable: 0, available: 0, scheduled: 0, scheduledOutside: 0, allDay: commitments.filter(\.allDay).count,
+                           estimated: max(0, estimated), conflicts: overlapCount(commitments), windows: [])
+        }
+        let plan = AvailabilityPlan.legacy(workStart: workStart, workEnd: workEnd, protectStart: protectStart, protectEnd: protectEnd)
+        return load(on: day, plan: plan, commitments: commitments, estimated: estimated, asOf: asOf, calendar: calendar)
+    }
+
+    static func load(on day: Date, plan: AvailabilityPlan, commitments: [Commitment], estimated: Int,
+                     asOf: Date? = nil, calendar: Calendar = .current) -> DayLoad {
+        let conflicts = overlapCount(commitments)
+        let origin = calendar.startOfDay(for: day)
+        let empty = DayLoad(workable: 0, available: 0, scheduled: 0, scheduledOutside: 0, allDay: commitments.filter(\.allDay).count,
+                            estimated: max(0, estimated), conflicts: conflicts, windows: [])
+        guard let nextDay = calendar.date(byAdding: .day, value: 1, to: origin) else { return empty }
+        let span = max(1, calendar.dateComponents([.minute], from: origin, to: nextDay).minute ?? 1440)
+        func floorIndex(_ date: Date) -> Int { calendar.dateComponents([.minute], from: origin, to: date).minute ?? 0 }
+        func ceilIndex(_ date: Date) -> Int {
+            let whole = floorIndex(date)
+            let mark = calendar.date(byAdding: .minute, value: whole, to: origin) ?? date
+            return date > mark ? whole + 1 : whole
+        }
+        func paint(_ start: Date, _ end: Date, into mask: inout [Bool]) {
+            let first = max(0, min(span, floorIndex(start)))
+            let last = max(0, min(span, ceilIndex(end)))
+            guard last > first else { return }
+            for minute in first..<last { mask[minute] = true }
+        }
+        func clock(_ minutes: Int) -> Date? {
+            guard (0..<(24 * 60)).contains(minutes) else { return nil }
+            var parts = calendar.dateComponents([.year, .month, .day], from: origin)
+            parts.hour = minutes / 60
+            parts.minute = minutes % 60
+            parts.second = 0
+            return calendar.date(from: parts)
+        }
+        var open = [Bool](repeating: false, count: span)
+        var personal = [Bool](repeating: false, count: span)
+        func paintKind(_ start: Date, _ end: Date, _ kind: AvailabilityKind) {
+            var scratch = [Bool](repeating: false, count: span)
+            paint(start, end, into: &scratch)
+            for minute in 0..<span where scratch[minute] {
+                if kind.opensTime { open[minute] = true } else { personal[minute] = true }
+            }
+        }
+        let today = plan.resolved(on: origin, calendar: calendar)
+        if !today.closed {
+            for window in today.windows {
+                if window.end > window.start, let start = clock(window.start), let end = clock(window.end) {
+                    paintKind(start, end, window.kind)
+                } else if window.end < window.start, let start = clock(window.start) {
+                    paintKind(start, nextDay, window.kind)
+                }
+            }
+            if let previous = calendar.date(byAdding: .day, value: -1, to: origin) {
+                let prior = plan.resolved(on: previous, calendar: calendar)
+                if !prior.closed {
+                    for window in prior.windows where window.end < window.start {
+                        if let end = clock(window.end) { paintKind(origin, end, window.kind) }
+                    }
+                }
+            }
+        }
+        var busy = [Bool](repeating: false, count: span)
+        for item in commitments where !item.allDay && item.end > item.start {
+            if item.protected { paint(item.start, item.end, into: &personal) }
+            else { paint(item.start, item.end, into: &busy) }
+        }
+        let cursor = max(0, min(span, floorIndex(asOf ?? origin)))
+        var total = 0, workable = 0, available = 0, scheduled = 0, outside = 0
+        for minute in 0..<span {
+            let usable = open[minute] && !personal[minute]
+            if usable { total += 1 }
+            if minute >= cursor && usable { workable += 1 }
+            if busy[minute] && !personal[minute] {
+                if usable { scheduled += 1 } else { outside += 1 }
+            }
+        }
+        var windows: [TimeWindow] = []
+        var windowStart: Date?
+        guard cursor < span else {
+            return DayLoad(workable: workable, available: 0, scheduled: scheduled, scheduledOutside: outside,
+                           allDay: commitments.filter(\.allDay).count, estimated: max(0, estimated), conflicts: conflicts, windows: [], total: total)
+        }
+        for minute in cursor..<span {
+            let free = open[minute] && !personal[minute] && !busy[minute]
+            if free { available += 1 }
+            let moment = calendar.date(byAdding: .minute, value: minute, to: origin) ?? origin
+            if free && windowStart == nil { windowStart = moment }
+            if !free, let start = windowStart {
+                if let end = calendar.date(byAdding: .minute, value: minute, to: origin), end.timeIntervalSince(start) >= 15 * 60 {
+                    windows.append(TimeWindow(start: start, end: end))
+                }
+                windowStart = nil
+            }
+        }
+        if let start = windowStart, let end = calendar.date(byAdding: .minute, value: span, to: origin),
+           end.timeIntervalSince(start) >= 15 * 60 {
+            windows.append(TimeWindow(start: start, end: end))
+        }
+        return DayLoad(workable: workable, available: available, scheduled: scheduled, scheduledOutside: outside,
+                       allDay: commitments.filter(\.allDay).count, estimated: max(0, estimated), conflicts: conflicts, windows: windows, total: total)
+    }
+
+    static func overlapCount(_ items: [Commitment]) -> Int {
+        let timed = items.filter { !$0.allDay && $0.end > $0.start }
+        var count = 0
+        for index in timed.indices {
+            for other in timed.indices.dropFirst(index + 1) where timed[index].conflicts(start: timed[other].start, end: timed[other].end) {
+                count += 1
+            }
+        }
+        return count
+    }
+}
+
+enum InboxRouting {
+    static func task(from item: InboxItem, area: LifeArea?, due: Date?, notify: Bool) -> TaskItem {
+        let task = TaskItem(item.text, area: area ?? item.area, due: due)
+        task.notify = notify && due != nil
+        return task
+    }
+
+    static func project(from item: InboxItem, area: LifeArea?, status: ProjectStatus) -> Project {
+        let project = Project(item.text, area: area ?? item.area)
+        project.status = status
+        return project
+    }
+
+    static func appendNote(from item: InboxItem, to area: LifeArea) {
+        let line = item.text.trimmed
+        guard !line.isEmpty else { return }
+        area.notes = area.notes.trimmed.isEmpty ? line : "\(area.notes)\n\(line)"
+    }
+}
+
+enum Ledger {
+    static func on(_ date: Date?, _ day: Date, calendar: Calendar = .current) -> Bool {
+        guard let date else { return false }
+        return calendar.isDate(date, inSameDayAs: day)
+    }
+
+    static func committed(tasks: [TaskItem], plans: [DailyPlan], on day: Date, calendar: Calendar = .current) -> [TaskItem] {
+        let start = calendar.startOfDay(for: day)
+        let saved = plans.first { calendar.isDate($0.day, inSameDayAs: start) }
+        let automatic = tasks.filter { task in
+            task.active && !task.waiting && (
+                on(task.completed, start, calendar: calendar) ||
+                (task.completed == nil && (on(task.planned, start, calendar: calendar) || on(task.due, start, calendar: calendar)))
+            )
+        }
+        let selected = saved.map { plan in
+            tasks.filter { plan.taskIDs.contains($0.id) && $0.active && !$0.waiting }
+        } ?? automatic.filter { $0.completed == nil }
+        let finished = tasks.filter { on($0.completed, start, calendar: calendar) && $0.active }
+        let order = saved?.taskIDs ?? []
+        var seen = Set<UUID>()
+        return (selected + finished).filter { seen.insert($0.id).inserted }.sorted { lhs, rhs in
+            let left = order.firstIndex(of: lhs.id) ?? Int.max
+            let right = order.firstIndex(of: rhs.id) ?? Int.max
+            if left != right { return left < right }
+            return lhs.planOrder == rhs.planOrder ? lhs.created < rhs.created : lhs.planOrder < rhs.planOrder
+        }
+    }
+
+    static func remainingEstimate(_ task: TaskItem, sessions: [FocusSession], on day: Date, now: Date, calendar: Calendar = .current) -> Int {
+        let measured = Metrics.focusSeconds(sessions.filter { $0.taskID == task.id }, in: day.interval(calendar), now: now) / 60
+        return max(0, task.minutes - measured)
+    }
+}
+
+extension Date {
+    func interval(_ calendar: Calendar) -> DateInterval {
+        let start = calendar.startOfDay(for: self)
+        let end = calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86_400)
+        return DateInterval(start: start, end: end)
+    }
+}
+
+enum Strategy {
+    static func inactiveGoals(_ goals: [Goal], tasks: [TaskItem], sessions: [FocusSession], within week: DateInterval, now: Date) -> [Goal] {
+        goals.filter { goal in
+            guard goal.progress < 1, goal.area?.archived != true, goal.pinned || goal.area?.role == .strategic else { return false }
+            let moved = tasks.contains { $0.goal?.id == goal.id && week.includes($0.completed) }
+            let focused = sessions.contains { $0.area?.id == goal.area?.id && week.overlaps($0.start, min(now, $0.end)) }
+            return !moved && !focused
+        }
+    }
+}
+
+enum Routines {
+    static func occurs(_ routine: Routine, on day: Date, calendar: Calendar = .current) -> Bool {
+        switch routine.cadence {
+        case .never: return false
+        case .daily: return true
+        case .weekly:
+            let weekday = calendar.component(.weekday, from: day)
+            let bit = weekday == 1 ? 6 : weekday - 2
+            let mask = routine.weekdays == 0 ? 1 : routine.weekdays
+            return mask & (1 << bit) != 0
+        case .monthly: return calendar.component(.day, from: day) == 1
+        case .yearly: return calendar.component(.month, from: day) == 1 && calendar.component(.day, from: day) == 1
+        }
+    }
+
+    static func log(for routine: Routine, on day: Date, in logs: [RoutineLog]) -> RoutineLog? {
+        logs.first { $0.routineID == routine.id && Calendar.current.isDate($0.day, inSameDayAs: day) }
+    }
+
+    static func isComplete(_ routine: Routine, on day: Date, logs: [RoutineLog]) -> Bool {
+        guard let entry = log(for: routine, on: day, in: logs), routine.steps.isEmpty == false else { return false }
+        return Set(entry.doneIDs).isSuperset(of: routine.steps.map(\.id))
+    }
+}

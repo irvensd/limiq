@@ -67,7 +67,8 @@ struct ReviewView: View {
                 if report.allocation.isEmpty {
                     EmptyNote(title: "No time blocks were recorded this week.", symbol: "calendar")
                 } else {
-                    Chart(report.allocation, id: \.name) { entry in
+                    Chart(Array(report.allocation.enumerated()), id: \.offset) { item in
+                        let entry = item.element
                         BarMark(x: .value("Minutes", entry.minutes), y: .value("Area", entry.name))
                             .foregroundStyle(Color.palette[entry.color % Color.palette.count])
                     }

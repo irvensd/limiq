@@ -5,7 +5,10 @@ extension Date {
         Calendar.current.date(byAdding: .day, value: count, to: self) ?? self
     }
     var day: Date { Calendar.current.startOfDay(for: self) }
-    var week: DateInterval { Calendar.current.dateInterval(of: .weekOfYear, for: self)! }
+    var week: DateInterval {
+        Calendar.current.dateInterval(of: .weekOfYear, for: self)
+            ?? DateInterval(start: day, end: day.days(7))
+    }
     func at(_ hour: Int, _ minute: Int = 0) -> Date {
         Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: self) ?? self
     }

@@ -10,6 +10,7 @@ struct AreaEditor: View {
     @State private var notes: String
     @State private var resources: String
     @State private var role: WorkRole
+    private var tint: Color { Color.palette[color % Color.palette.count] }
     private let symbols = FirstRun.defaults.map(\.1) + ["star.fill", "house.fill", "music.note", "globe",
         "graduationcap.fill", "figure.run", "leaf.fill", "camera.fill", "lightbulb.fill", "hammer.fill",
         "airplane", "cross.fill", "fork.knife", "banknote.fill", "laptopcomputer", "person.2.fill"]
@@ -27,7 +28,7 @@ struct AreaEditor: View {
     var body: some View {
         Form {
             HStack {
-                Image(systemName: symbol).foregroundStyle(Color.palette[color])
+                Image(systemName: symbol).foregroundStyle(tint)
                 TextField("Area name", text: $name).accessibilityIdentifier("areaName")
             }
             Section("Color") {
@@ -48,8 +49,8 @@ struct AreaEditor: View {
                     ForEach(symbols, id: \.self) { icon in
                         Button { symbol = icon } label: {
                             Image(systemName: icon).frame(width: 44, height: 44)
-                                .background(symbol == icon ? Color.palette[color].opacity(0.16) : .clear, in: Circle())
-                                .foregroundStyle(symbol == icon ? Color.palette[color] : .secondary)
+                                .background(symbol == icon ? tint.opacity(0.16) : .clear, in: Circle())
+                                .foregroundStyle(symbol == icon ? tint : .secondary)
                         }.buttonStyle(.plain).accessibilityAddTraits(symbol == icon ? .isSelected : [])
                     }
                 }

@@ -514,6 +514,50 @@ final class PlanningTests: XCTestCase {
         XCTAssertEqual(ProjectBoard.focusMinutes(taskIDs: [write.id], sessions: [other], now: now), 0)
     }
 
+    func testWeeklyAllocationKeepsAreasThatShareAName() {
+        let first = LifeArea("Studio", "paintbrush.fill", 0, position: 0)
+        let second = LifeArea("Studio", "paintbrush.fill", 3, position: 1)
+        let week = now.week
+        let sketch = ScheduleBlock("Sketch", start: week.start.at(9), end: week.start.at(10), area: first)
+        let paint = ScheduleBlock("Paint", start: week.start.at(11), end: week.start.at(12), area: second)
+        let report = WeeklyReport(Records(areas: [first, second], blocks: [sketch, paint], now: week.start.at(15)), week: week)
+        XCTAssertEqual(report.allocation.count, 2)
+        XCTAssertEqual(Set(report.allocation.map(\.color)), [0, 3])
+        XCTAssertEqual(report.allocation.map(\.minutes), [60, 60])
+    }
+
+    func testStoredFocusSessionRemainsRunningUntilItsEnd() {
+        let start = now
+        let session = FocusSession(start: start, end: start.addingTimeInterval(25 * 60), subject: "Draft")
+        let during = Records(sessions: [session], now: start.addingTimeInterval(60))
+        XCTAssertEqual(during.running?.id, session.id)
+        let later = Records(sessions: [session], now: start.addingTimeInterval(26 * 60))
+        XCTAssertNil(later.running)
+        XCTAssertEqual(Metrics.focusSeconds([session], in: start.interval(.current), now: start.addingTimeInterval(26 * 60)) / 60, 25)
+    }
+
+    @MainActor func testRescheduleJoinsAnExistingPlanWithoutChangingTheDeadline() throws {
+        let schema = Schema([TaskItem.self, DailyPlan.self, LifeArea.self, Project.self, Goal.self])
+        let store = try ModelContainer(for: schema, configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+        let context = store.mainContext
+        let today = Date.now.day
+        let due = today.at(17)
+        let task = TaskItem("Draft", due: due)
+        context.insert(task)
+        let todayPlan = DailyPlan(day: today)
+        todayPlan.taskIDs = [task.id]
+        let tomorrowPlan = DailyPlan(day: today.days(1))
+        context.insert(todayPlan)
+        context.insert(tomorrowPlan)
+        Workspace(context).reschedule(task, to: today.days(1).at(9), plans: [todayPlan, tomorrowPlan])
+        XCTAssertEqual(task.due, due)
+        XCTAssertEqual(task.planned, today.days(1).at(9))
+        XCTAssertFalse(todayPlan.taskIDs.contains(task.id))
+        XCTAssertEqual(tomorrowPlan.taskIDs, [task.id])
+        let committed = Ledger.committed(tasks: [task], plans: [todayPlan, tomorrowPlan], on: today.days(1))
+        XCTAssertEqual(committed.map(\.id), [task.id])
+    }
+
     @MainActor func testInboxConversionDoesNotInsertASecondTask() throws {
         let schema = Schema([InboxItem.self, TaskItem.self, Project.self, LifeArea.self])
         let store = try ModelContainer(for: schema, configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])

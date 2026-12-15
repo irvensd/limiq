@@ -209,8 +209,10 @@ struct SettingsView: View {
         .toolbar { Button("Done") { dismiss() } }
         .alert("Load demonstration data?", isPresented: $confirmExamples) {
             Button("Load") {
-                try? FirstRun.loadExamples(workspace.context)
-                workspace.save()
+                do {
+                    try FirstRun.loadExamples(workspace.context)
+                    workspace.save()
+                } catch { workspace.error = error.localizedDescription }
             }
             Button("Cancel", role: .cancel) {}
         } message: { Text("Example tasks and projects are added. Your areas and your own records stay.") }
@@ -219,19 +221,26 @@ struct SettingsView: View {
             Button("Cancel", role: .cancel) { pendingImport = nil }
         } message: { Text("This adds a copy of the file. Nothing already on this iPhone is deleted.") }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-            if case let .success(url) = result {
+            switch result {
+            case let .success(url):
                 pendingImport = url
                 confirmImport = true
+            case let .failure(error):
+                workspace.error = error.localizedDescription
             }
         }
         .sheet(item: $exportFile) { file in ShareSheet(url: file.url) }
     }
 
     private func export() {
-        guard let file = try? workspace.exportData(data) else { return }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Command.json")
-        try? file.write(to: url)
-        exportFile = ExportFile(url: url)
+        do {
+            let file = try workspace.exportData(data)
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("Command.json")
+            try file.write(to: url, options: .atomic)
+            exportFile = ExportFile(url: url)
+        } catch {
+            workspace.error = error.localizedDescription
+        }
     }
 
     private func applyImport() {
@@ -263,6 +272,7 @@ private final class AvailabilityBox {
 }
 
 struct AvailabilityEditor: View {
+    @Environment(Workspace.self) private var workspace
     @State private var plan = AvailabilityStore.current
     @State private var box = AvailabilityBox(AvailabilityStore.current)
     @State private var overrideDay = Date.now.day
@@ -317,7 +327,12 @@ struct AvailabilityEditor: View {
         .navigationTitle("Availability")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: plan) { box.plan = plan }
-        .toolbar { Button("Save") { AvailabilityStore.save(box.plan) }.accessibilityIdentifier("saveAvailability") }
+        .toolbar {
+            Button("Save") {
+                AvailabilityStore.save(box.plan)
+                workspace.now = .now
+            }.accessibilityIdentifier("saveAvailability")
+        }
     }
 
     private static func clock(_ minutes: Int) -> String {
@@ -438,6 +453,8 @@ struct OnboardingView: View {
     }
 
     private func finish(names: [String], examples: Bool) {
+        guard !AppLaunch.onboardingComplete else { return }
+        AppLaunch.onboardingComplete = true
         let context = workspace.context
         var areas: [LifeArea] = []
         for (index, name) in names.enumerated() {
@@ -468,7 +485,6 @@ struct OnboardingView: View {
             }
         }
         AvailabilityStore.save(AvailabilityPlan(windows: windows, restDays: restWeekends ? (1 << 5) | (1 << 6) : 0))
-        AppLaunch.onboardingComplete = true
         workspace.save()
     }
 }

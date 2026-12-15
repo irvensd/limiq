@@ -268,8 +268,12 @@ enum Editor: Identifiable {
     func reschedule(_ task: TaskItem, to date: Date, plans: [DailyPlan]) {
         task.planned = date
         task.shelved = false
-        for plan in plans where plan.day != date.day && plan.taskIDs.contains(task.id) {
+        let destination = date.day
+        for plan in plans where plan.day != destination && plan.taskIDs.contains(task.id) {
             plan.taskIDs.removeAll { $0 == task.id }
+        }
+        if let plan = plans.first(where: { $0.day == destination }), !plan.taskIDs.contains(task.id) {
+            plan.taskIDs.append(task.id)
         }
         save()
     }

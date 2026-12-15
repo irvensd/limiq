@@ -42,6 +42,16 @@ The Areas tab is now Projects. Life areas remain the categories behind projects,
 - Plan keeps the agenda and can show an hourly timeline of availability, protected time, scheduled commitments, and planned tasks. Deadlines stay in the list. Apple Calendar remains read-only.
 - Review answers what was finished, where the time went, and what needs attention. Estimated work, scheduled time, and measured focus stay separate. The older breakdown is under More detail.
 
+## V1.6 personal beta
+
+Stabilization only. The tabs, models, and local store are unchanged. See `CHANGELOG.md` and `BETA_CHECKLIST.md`.
+
+- A weekly time chart no longer crashes when two areas share a name.
+- Finishing onboarding twice cannot insert a second set of areas.
+- Moving a task onto a day that already has a saved plan keeps it on that plan. The deadline stays put.
+- A failed export, import, or demonstration-data load explains the error. Saving availability refreshes open time immediately.
+- Version 1.6. Install on an iPhone from Xcode after selecting your development team. No account, API, or backend is required.
+
 ## V1.5 polish
 
 The five tabs and the local store are unchanged. This release tightens the screens and closes a few inconsistencies.

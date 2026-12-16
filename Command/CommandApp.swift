@@ -30,7 +30,7 @@ struct CommandApp: App {
                                  FocusSession.self, InboxItem.self, DailyPlan.self, Routine.self, RoutineLog.self,
                                  Exercise.self, TrainingProgram.self, WorkoutSession.self, WorkoutSet.self, PersonalRecord.self,
                                  Sermon.self, ScriptureReference.self, OutlineSection.self, ResearchNote.self, SermonDelivery.self,
-                                 CustomWorkspace.self, CustomEntry.self])
+                                 CustomWorkspace.self, CustomEntry.self, EntryMomentRecord.self, FolderShare.self])
             let name = testID.map { "UITest-\($0.uuidString)" } ?? "Command"
             let config = ModelConfiguration(name, schema: schema, cloudKitDatabase: .none)
             let store = try ModelContainer(for: schema, configurations: [config])
@@ -94,6 +94,8 @@ struct CommandTabs: View {
     @Query(sort: \SermonDelivery.date) private var deliveries: [SermonDelivery]
     @Query(sort: \CustomWorkspace.name) private var hubs: [CustomWorkspace]
     @Query(sort: \CustomEntry.created, order: .reverse) private var entries: [CustomEntry]
+    @Query(sort: \EntryMomentRecord.entryID) private var moments: [EntryMomentRecord]
+    @Query(sort: \FolderShare.workspaceID) private var shares: [FolderShare]
     @State private var tab = 0
     @AppStorage("appearance") private var appearance = 0
 
@@ -103,7 +105,7 @@ struct CommandTabs: View {
                            sessions: sessions, inbox: inbox, plans: plans, routines: routines, logs: logs,
                            programs: programs, exercises: exercises, workouts: workouts, sets: sets, marks: marks,
                            sermons: sermons, scriptures: scriptures, outlines: outlines, research: research, deliveries: deliveries,
-                           hubs: hubs, entries: entries,
+                           hubs: hubs, entries: entries, moments: moments, shares: shares,
                            events: workspace.calendar.events, now: workspace.now)
         let alerts = data.alerts
         Group {

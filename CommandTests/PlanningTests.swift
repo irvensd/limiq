@@ -590,6 +590,8 @@ final class PlanningTests: XCTestCase {
         XCTAssertTrue(decoded.sermons.isEmpty)
         XCTAssertTrue(decoded.hubs.isEmpty)
         XCTAssertTrue(decoded.entries.isEmpty)
+        XCTAssertTrue(decoded.moments.isEmpty)
+        XCTAssertTrue(decoded.shares.isEmpty)
     }
 
     @MainActor func testCustomWorkspaceFieldsStayAttachedAfterImport() throws {
@@ -618,9 +620,10 @@ final class PlanningTests: XCTestCase {
         XCTAssertEqual(standard.items.first { $0.id == .sermon }?.enabled, false)
         XCTAssertTrue(standard.pinned.isEmpty)
         let added = standard.setting(.sermon, enabled: true, pinned: true)
-        XCTAssertEqual(added.pinned.map(\.id), [.sermon])
+        XCTAssertEqual(added.items.first { $0.id == .sermon }?.enabled, false)
+        XCTAssertTrue(added.pinned.isEmpty)
         let moved = standard.movingAvailable(from: IndexSet(integer: 0), toOffset: 3)
-        XCTAssertEqual(moved.items.filter { $0.id.available }.map(\.id), [.training, .sermon, .projects, .goals, .routines, .notes])
+        XCTAssertEqual(moved.items.filter { $0.id.available }.map(\.id), [.training, .goals, .projects, .routines, .notes])
         let quiet = moved.setting(.goals, enabled: false, pinned: false)
         XCTAssertEqual(quiet.listed.map(\.id), [.training, .projects, .routines, .notes])
         ModuleStore.save(quiet, defaults)
@@ -754,6 +757,184 @@ final class PlanningTests: XCTestCase {
         XCTAssertEqual(copiedSermon.taskIDs, [copiedTask.id])
         XCTAssertEqual(try copy.mainContext.fetch(FetchDescriptor<ScriptureReference>()).first?.sermonID, copiedSermon.id)
         XCTAssertNotEqual(copiedSermon.id, sermon.id)
+    }
+
+    func testLifeEngineSkipsRowsTodayAlreadyShows() {
+        let only = TaskItem("Solo", due: now.addingTimeInterval(-60))
+        XCTAssertTrue(LifeEngine.items(Records(tasks: [only], now: now), moments: [], shared: []).isEmpty)
+
+        let tasks = (0..<12).map { TaskItem("Late \($0)", due: now.addingTimeInterval(Double(-3600 * ($0 + 1)))) }
+        let crowded = Records(tasks: tasks, now: now)
+        let feed = LifeEngine.items(crowded, moments: [], shared: [])
+        let shown = Briefing(crowded).priorities
+        XCTAssertEqual(shown.count, 3)
+        XCTAssertEqual(feed.count, LifeEngine.limit)
+        XCTAssertTrue(feed.allSatisfy { $0.role == .overdue && $0.id.hasPrefix("task-") })
+        XCTAssertTrue(feed.allSatisfy { item in
+            if case .task(let id) = item.target { return !shown.map(\.id).contains(id) }
+            return false
+        })
+        XCTAssertTrue(Set(feed.map(\.title)).isDisjoint(with: Set(shown.map(\.title))))
+    }
+
+    func testFoldersAndTrainingContributeWithoutDuplicating() {
+        let rent = TaskItem("Rent", due: now.addingTimeInterval(-10_000))
+        let lateA = TaskItem("Late A", due: now.addingTimeInterval(-3000))
+        let lateB = TaskItem("Late B", due: now.addingTimeInterval(-2000))
+        let lateC = TaskItem("Late C", due: now.addingTimeInterval(-1000))
+        let pack = TaskItem("Pack")
+        pack.planned = now.day.at(15)
+        let bills = CustomWorkspace("Bills")
+        let quiet = CustomWorkspace("Quiet")
+        let water = CustomEntry(workspaceID: bills.id, title: "Water")
+        let invoice = CustomEntry(workspaceID: bills.id, title: "Invoice")
+        let passport = CustomEntry(workspaceID: bills.id, title: "Passport")
+        let taxes = CustomEntry(workspaceID: bills.id, title: "Taxes")
+        let rented = CustomEntry(workspaceID: bills.id, title: "Rent")
+        let secret = CustomEntry(workspaceID: quiet.id, title: "Secret")
+        let waterMoment = EntryMomentRecord(entryID: water.id)
+        waterMoment.due = now.days(1)
+        waterMoment.notify = true
+        let invoiceMoment = EntryMomentRecord(entryID: invoice.id)
+        invoiceMoment.due = now.addingTimeInterval(-3600)
+        let passportMoment = EntryMomentRecord(entryID: passport.id)
+        passportMoment.due = now.days(10)
+        passportMoment.pinned = true
+        let taxesMoment = EntryMomentRecord(entryID: taxes.id)
+        taxesMoment.due = now.days(10)
+        let rentMoment = EntryMomentRecord(entryID: rented.id)
+        rentMoment.due = now.days(1)
+        let secretMoment = EntryMomentRecord(entryID: secret.id)
+        secretMoment.due = now.days(1)
+        secretMoment.notify = true
+        secretMoment.pinned = true
+        let data = Records(tasks: [rent, lateA, lateB, lateC, pack], hubs: [bills, quiet],
+                           entries: [water, invoice, passport, taxes, rented, secret],
+                           moments: [waterMoment, invoiceMoment, passportMoment, taxesMoment, rentMoment, secretMoment],
+                           shares: [FolderShare(workspaceID: bills.id, showsOnToday: true)], now: now)
+        let feed = LifeEngine.items(data, moments: data.entryMoments, shared: data.sharedFolders)
+        XCTAssertTrue(feed.contains { $0.title == "Late C" && $0.role == .overdue && $0.id.hasPrefix("task-") })
+        XCTAssertTrue(feed.contains { $0.title == "Pack" && $0.role == .scheduled })
+        XCTAssertTrue(feed.contains { $0.title == "Invoice" && $0.role == .overdue && $0.id.hasPrefix("entry-") })
+        XCTAssertTrue(feed.contains { $0.title == "Water" && $0.role == .reminder && $0.detail.contains("Bills") })
+        XCTAssertTrue(feed.contains { $0.title == "Passport" && $0.role == .action })
+        XCTAssertFalse(feed.contains { $0.title == "Taxes" || $0.title == "Secret" || $0.title == "Rent" || $0.title == "Late A" })
+        let alerts = data.alerts.map(\.id)
+        XCTAssertTrue(alerts.contains("entry.\(water.id.uuidString)"))
+        XCTAssertTrue(alerts.contains("entry.\(secret.id.uuidString)"))
+        XCTAssertFalse(alerts.contains("entry.\(invoice.id.uuidString)"))
+
+        let soon = now.addingTimeInterval(3600)
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: soon)
+        let program = TrainingProgram("Squat")
+        program.weekdays = 127
+        program.startMinutes = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+        let open = LifeEngine.items(Records(programs: [program], now: now), moments: [], shared: [])
+        XCTAssertEqual(open.map(\.title), ["Squat"])
+        XCTAssertTrue(open[0].id.hasPrefix("training-"))
+        let block = ScheduleBlock("Squat", start: now, end: now.addingTimeInterval(3600))
+        let busy = LifeEngine.items(Records(blocks: [block], programs: [program], now: now), moments: [], shared: [])
+        XCTAssertFalse(busy.contains { $0.title == "Squat" })
+
+        let session = WorkoutSession("Squat", start: now, end: now)
+        let set = WorkoutSet(sessionID: session.id, exerciseID: UUID(), reps: 5)
+        set.weight = 10
+        set.completed = true
+        let logged = LifeEngine.items(Records(workouts: [session], sets: [set], now: now), moments: [], shared: [])
+        XCTAssertTrue(logged.contains { $0.id == "progress-training" && $0.role == .progress && $0.detail == "50 lifted" })
+    }
+
+    func testSearchGroupsRecordsAndUsesStableIdentifiers() {
+        let area = LifeArea("Work", "star", 0, position: 0)
+        let task = TaskItem("Spare key", area: area)
+        task.notes = "On the hook"
+        let project = Project("Kitchen", area: area)
+        let goal = Goal("Launch", area: area)
+        let note = InboxItem("Packing list", kind: .note)
+        let idea = InboxItem("Paint the door", kind: .idea)
+        let reminder = InboxItem("Take the bins", kind: .reminder)
+        let routine = Routine("Evening close")
+        let program = TrainingProgram("Squat day")
+        let exercise = Exercise("Row")
+        let sermon = Sermon("Case Closed")
+        sermon.scripture = "John 3"
+        let field = CustomField(name: "Scripture")
+        let hub = CustomWorkspace("Messages", fields: [field])
+        let entry = CustomEntry(workspaceID: hub.id, title: "Sunday", values: [CustomValue(field: field.id, text: "Romans 8")])
+        let block = ScheduleBlock("Dentist", start: now, end: now.addingTimeInterval(1800))
+        let event = Commitment(id: "cal-dentist", title: "Dentist", start: block.start, end: block.end, block: nil)
+        let data = Records(areas: [area], projects: [project], tasks: [task], goals: [goal], blocks: [block],
+                           inbox: [note, idea, reminder], routines: [routine], programs: [program], exercises: [exercise],
+                           sermons: [sermon], hubs: [hub], entries: [entry], events: [event], now: now)
+        XCTAssertTrue(LifeSearch.find("", in: data).isEmpty)
+        XCTAssertTrue(LifeSearch.find("   ", in: data).isEmpty)
+        let spare = LifeSearch.find("spare", in: data)
+        XCTAssertEqual(spare.map(\.group), ["Tasks"])
+        XCTAssertTrue(spare[0].id.hasPrefix("task-"))
+        XCTAssertEqual(spare[0].target, .task(task.id))
+        XCTAssertEqual(LifeSearch.find("kitchen", in: data).map(\.id), ["project-\(project.id.uuidString)"])
+        XCTAssertEqual(LifeSearch.find("launch", in: data).map(\.group), ["Goals"])
+        XCTAssertTrue(LifeSearch.find("packing", in: data)[0].id.hasPrefix("note-"))
+        XCTAssertTrue(LifeSearch.find("paint", in: data)[0].id.hasPrefix("idea-"))
+        XCTAssertEqual(LifeSearch.find("bins", in: data).map(\.group), ["Reminders"])
+        XCTAssertTrue(LifeSearch.find("evening", in: data)[0].id.hasPrefix("routine-"))
+        XCTAssertTrue(LifeSearch.find("squat", in: data)[0].id.hasPrefix("program-"))
+        XCTAssertEqual(LifeSearch.find("row", in: data).map(\.group), ["Training"])
+        XCTAssertTrue(LifeSearch.find("case", in: data)[0].id.hasPrefix("sermon-"))
+        XCTAssertEqual(LifeSearch.find("scripture", in: data).map(\.group), ["Workspaces"])
+        XCTAssertTrue(LifeSearch.find("romans", in: data)[0].id.hasPrefix("entry-"))
+        let schedule = LifeSearch.find("dentist", in: data)
+        XCTAssertEqual(schedule.count, 1)
+        XCTAssertTrue(schedule[0].id.hasPrefix("block-"))
+        XCTAssertEqual(schedule[0].target, .block(block.id))
+    }
+
+    @MainActor func testBackupKeepsFolderPlansAndReadsOlderFiles() throws {
+        let hub = CustomWorkspace("Bills")
+        let entry = CustomEntry(workspaceID: hub.id, title: "Rent")
+        let moment = EntryMomentRecord(entryID: entry.id)
+        moment.due = now
+        moment.notify = true
+        moment.pinned = true
+        let share = FolderShare(workspaceID: hub.id, showsOnToday: true)
+        let decoded = try JSONDecoder().decode(CommandSnapshot.self, from: JSONEncoder().encode(CommandSnapshot(
+            Records(hubs: [hub], entries: [entry], moments: [moment], shares: [share]))))
+        XCTAssertEqual(Set(CommandSnapshot.CodingKeys.allCases.map(\.rawValue)), Set(CommandSnapshot.covered))
+        XCTAssertTrue(CommandSnapshot.excluded.contains { $0.contains("Calendar") })
+        XCTAssertTrue(CommandSnapshot.excluded.contains { $0.contains("UserDefaults") })
+        XCTAssertTrue(CommandSnapshot.excluded.contains { $0.contains("block") })
+        let schema = Schema([CustomWorkspace.self, CustomEntry.self, EntryMomentRecord.self, FolderShare.self])
+        let store = try ModelContainer(for: schema, configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+        decoded.insert(into: store.mainContext)
+        try store.mainContext.save()
+        let restoredHub = try XCTUnwrap(try store.mainContext.fetch(FetchDescriptor<CustomWorkspace>()).first)
+        let restoredEntry = try XCTUnwrap(try store.mainContext.fetch(FetchDescriptor<CustomEntry>()).first)
+        let restoredMoment = try XCTUnwrap(try store.mainContext.fetch(FetchDescriptor<EntryMomentRecord>()).first)
+        let restoredShare = try XCTUnwrap(try store.mainContext.fetch(FetchDescriptor<FolderShare>()).first)
+        XCTAssertNotEqual(restoredHub.id, hub.id)
+        XCTAssertNotEqual(restoredEntry.id, entry.id)
+        XCTAssertEqual(restoredEntry.workspaceID, restoredHub.id)
+        XCTAssertEqual(restoredEntry.title, "Rent")
+        XCTAssertEqual(restoredMoment.entryID, restoredEntry.id)
+        XCTAssertEqual(restoredMoment.notify, true)
+        XCTAssertEqual(restoredMoment.pinned, true)
+        XCTAssertEqual(restoredMoment.due?.timeIntervalSince1970 ?? 0, now.timeIntervalSince1970, accuracy: 1)
+        XCTAssertEqual(restoredShare.workspaceID, restoredHub.id)
+        XCTAssertTrue(restoredShare.showsOnToday)
+        let old = Data(#"{"entries":[{"workspace":"22222222-2222-2222-2222-222222222222","title":"Hello","values":[]}]}"#.utf8)
+        let legacy = try JSONDecoder().decode(CommandSnapshot.self, from: old)
+        XCTAssertEqual(legacy.entries.first?.title, "Hello")
+        XCTAssertTrue(legacy.moments.isEmpty)
+        XCTAssertTrue(legacy.shares.isEmpty)
+    }
+
+    func testModuleContractsNameFutureModulesWithoutScreens() {
+        XCTAssertEqual(ModuleContract.all.map(\.id), ["training", "sermon", "people", "money", "health"])
+        XCTAssertEqual(ModuleContract.all.filter(\.screen).map(\.id), ["training"])
+        XCTAssertTrue(ModuleContract.all.allSatisfy { $0.shares.localizedStandardContains("backup") })
+        XCTAssertTrue(ModuleContract.all.first { $0.id == "people" }?.owns.contains("No records yet") == true)
+        XCTAssertTrue(ModuleContract.all.first { $0.id == "money" }?.owns.contains("No records yet") == true)
+        XCTAssertTrue(ModuleContract.all.first { $0.id == "health" }?.owns.contains("No records yet") == true)
     }
 
     private static var utc: Calendar {

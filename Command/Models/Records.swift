@@ -500,3 +500,25 @@ struct CustomValue: Codable, Equatable {
         self.valuesJSON = (try? JSONEncoder().encode(values)) ?? Data()
     }
 }
+
+@Model final class EntryMomentRecord {
+    var entryID: UUID
+    var due: Date?
+    var planned: Date?
+    var notify = false
+    var pinned = false
+
+    init(entryID: UUID) {
+        self.entryID = entryID
+    }
+}
+
+@Model final class FolderShare {
+    var workspaceID: UUID
+    var showsOnToday = false
+
+    init(workspaceID: UUID, showsOnToday: Bool = false) {
+        self.workspaceID = workspaceID
+        self.showsOnToday = showsOnToday
+    }
+}

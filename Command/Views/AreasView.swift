@@ -18,10 +18,11 @@ struct WorkspaceHome: View {
     @Environment(\.dynamicTypeSize) private var size
     @State private var showModuleSettings = false
     @State private var creatingWorkspace = false
+    @State private var showSearch = false
 
     var body: some View {
         let _ = workspace.now
-        let modules = ModuleStore.load().items.compactMap { $0.enabled ? $0.id : nil }
+        let modules = ModuleStore.load().items.compactMap { $0.enabled && $0.id.available ? $0.id : nil }
         let folders = data.hubs.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: size.isAccessibilitySize ? 1 : 2)
         ScrollView {
@@ -53,12 +54,11 @@ struct WorkspaceHome: View {
         .toolbar(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .navigationDestination(isPresented: $showModuleSettings) { ModuleSettings() }
+        .navigationDestination(isPresented: $showSearch) { SearchHome() }
         .sheet(isPresented: $creatingWorkspace) {
             NavigationStack { CustomWorkspaceEditor(hub: nil) }
         }
     }
-
-    private var sermonOn: Bool { ModuleStore.load().items.first { $0.id == .sermon }?.enabled == true }
 
     private var header: some View {
         HStack(spacing: 10) {
@@ -71,6 +71,13 @@ struct WorkspaceHome: View {
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
+            Button { showSearch = true } label: {
+                Image(systemName: "magnifyingglass").font(.title3.bold()).foregroundStyle(.primary)
+                    .frame(width: 44, height: 44)
+                    .background(Color(.secondarySystemBackground), in: Circle())
+            }
+            .accessibilityIdentifier("workspaceSearch")
+            .accessibilityLabel("Search")
             Menu {
                 Button("Settings", systemImage: "gearshape") { workspace.editor = .settings }
                 Button("Workspace settings", systemImage: "slider.horizontal.3") { showModuleSettings = true }
@@ -85,10 +92,6 @@ struct WorkspaceHome: View {
             Menu {
                 Button("New workspace", systemImage: "square.grid.2x2") { creatingWorkspace = true }
                     .accessibilityIdentifier("newWorkspace")
-                if !sermonOn {
-                    Button("Add Sermon Studio", systemImage: "book.closed.fill") { addSermon() }
-                        .accessibilityIdentifier("addSermonStudio")
-                }
                 Button("New task", systemImage: "checkmark.circle") { workspace.editor = .task() }
             } label: {
                 Image(systemName: "plus").font(.title3.weight(.semibold)).foregroundStyle(.white)
@@ -100,11 +103,6 @@ struct WorkspaceHome: View {
         .padding(.horizontal, 20)
         .padding(.bottom, 8)
         .background(Color(.systemGroupedBackground))
-    }
-
-    private func addSermon() {
-        ModuleStore.save(ModuleStore.load().setting(.sermon, enabled: true, pinned: false))
-        workspace.now = .now
     }
 
     private func folderCard(_ hub: CustomWorkspace) -> some View {
@@ -206,7 +204,7 @@ struct ModuleSettings: View {
                     store()
                 }
             } header: { Text("Modules") } footer: {
-                Text("A new workspace starts with Projects, Training, Goals, Routines, and Notes & Ideas. Sermon Studio stays off until you add it. Pins also appear on Today and Review.")
+                Text("A new workspace starts with Projects, Training, Goals, Routines, and Notes & Ideas. Anything else is a folder you create. Pins also appear on Today and Review.")
             }
             Section {
                 Button("New workspace", systemImage: "plus") { showCreator = true }
@@ -237,9 +235,7 @@ struct ModuleSettings: View {
     }
 
     private func deleteFolder(_ hub: CustomWorkspace) {
-        for entry in data.entries where entry.workspaceID == hub.id { workspace.context.delete(entry) }
-        workspace.context.delete(hub)
-        workspace.save()
+        workspace.discard(hub, entries: data.entries, moments: data.moments, shares: data.shares)
     }
 }
 
@@ -1451,7 +1447,7 @@ struct CustomWorkspaceHome: View {
                 .accessibilityIdentifier("openEntry \(entry.title)")
             }
             .onDelete { offsets in
-                for index in offsets { workspace.remove(rows[index]) }
+                for index in offsets { workspace.discard(rows[index], moments: data.moments) }
             }
         }
         .commandScreen()
@@ -1493,6 +1489,7 @@ private struct CustomWorkspaceEditor: View {
     @State private var symbol = "square.grid.2x2.fill"
     @State private var colorIndex = 1
     @State private var fields: [CustomField] = []
+    @State private var showsOnToday = false
     @State private var loaded = false
     private let symbols = ["square.grid.2x2.fill", "folder.fill", "book.closed.fill", "lightbulb.fill", "heart.fill", "star.fill", "pencil", "house.fill", "music.note", "figure.run"]
 
@@ -1500,8 +1497,9 @@ private struct CustomWorkspaceEditor: View {
         Form {
             Section {
                 TextField("Name", text: $name).accessibilityIdentifier("workspaceName")
+                Toggle("Show on Today", isOn: $showsOnToday).accessibilityIdentifier("showOnToday")
             } footer: {
-                Text("Every entry has a title. Add the other fields you want, such as Scripture.")
+                Text("Every entry has a title. Add the other fields you want, such as Scripture. Today includes this folder only when Show on Today is on.")
             }
             Section("Icon") {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5), spacing: 12) {
@@ -1566,49 +1564,76 @@ private struct CustomWorkspaceEditor: View {
             symbol = hub.symbol
             colorIndex = hub.colorIndex
             fields = hub.fields
+            showsOnToday = data.shares.contains { $0.workspaceID == hub.id && $0.showsOnToday }
         }
     }
 
     private func save() {
         let kept = fields.filter { !$0.name.trimmed.isEmpty }
+        let saved: CustomWorkspace
         if let hub {
             hub.name = name.trimmed
             hub.symbol = symbol
             hub.colorIndex = colorIndex
             hub.fields = kept
+            saved = hub
         } else {
-            workspace.context.insert(CustomWorkspace(name.trimmed, symbol: symbol, colorIndex: colorIndex, fields: kept))
+            saved = CustomWorkspace(name.trimmed, symbol: symbol, colorIndex: colorIndex, fields: kept)
+            workspace.context.insert(saved)
+        }
+        let rows = data.shares.filter { $0.workspaceID == saved.id }
+        if rows.isEmpty {
+            if showsOnToday { workspace.context.insert(FolderShare(workspaceID: saved.id, showsOnToday: true)) }
+        } else {
+            for row in rows { row.showsOnToday = showsOnToday }
         }
         workspace.save()
         dismiss()
     }
 
     private func delete(_ hub: CustomWorkspace) {
-        for entry in data.entries where entry.workspaceID == hub.id { workspace.context.delete(entry) }
-        workspace.context.delete(hub)
-        workspace.save()
+        workspace.discard(hub, entries: data.entries, moments: data.moments, shares: data.shares)
     }
 }
 
-private struct CustomEntryEditor: View {
+struct CustomEntryEditor: View {
     @Environment(Workspace.self) private var workspace
+    @Environment(\.records) private var data
     @Environment(\.dismiss) private var dismiss
     let hub: CustomWorkspace
     let entry: CustomEntry?
     @State private var title = ""
     @State private var values: [CustomValue] = []
+    @State private var hasDue = false
+    @State private var dueDate = Date()
+    @State private var hasPlanned = false
+    @State private var plannedDate = Date()
+    @State private var notify = false
+    @State private var pinned = false
     @State private var loaded = false
 
     var body: some View {
         Form {
             TextField("Title", text: $title).accessibilityIdentifier("entryTitle")
+            Section {
+                Toggle("Due date", isOn: $hasDue).accessibilityIdentifier("entryDue")
+                if hasDue { DatePicker("Due", selection: $dueDate).accessibilityIdentifier("entryDueWhen") }
+                Toggle("Scheduled time", isOn: $hasPlanned).accessibilityIdentifier("entryPlanned")
+                if hasPlanned { DatePicker("Scheduled", selection: $plannedDate).accessibilityIdentifier("entryPlannedWhen") }
+                Toggle("Remind me", isOn: $notify)
+                    .disabled(!hasDue && !hasPlanned)
+                    .accessibilityIdentifier("entryReminder")
+                Toggle("Pin", isOn: $pinned).accessibilityIdentifier("entryPin")
+            } footer: {
+                Text("The entry stays in this folder. Today shows it when this folder is included and the entry is due, scheduled, or pinned.")
+            }
             ForEach(hub.fields) { field in
                 fieldControl(field)
             }
             if entry != nil {
                 Section {
                     Button("Delete", role: .destructive) {
-                        if let entry { workspace.remove(entry, close: true) }
+                        if let entry { workspace.discard(entry, moments: data.moments) }
                         dismiss()
                     }
                 }
@@ -1617,12 +1642,20 @@ private struct CustomEntryEditor: View {
         .navigationTitle(entry == nil ? "New entry" : "Edit entry")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { EditActions(disabled: title.trimmed.isEmpty, save: save) }
+        .onChange(of: hasDue) { _, _ in if !hasDue && !hasPlanned { notify = false } }
+        .onChange(of: hasPlanned) { _, _ in if !hasPlanned && !hasDue { notify = false } }
         .onAppear {
             guard !loaded else { return }
             loaded = true
             guard let entry else { return }
             title = entry.title
             values = entry.values
+            if let moment = data.moments.first(where: { $0.entryID == entry.id }) {
+                if let due = moment.due { hasDue = true; dueDate = due }
+                if let planned = moment.planned { hasPlanned = true; plannedDate = planned }
+                notify = moment.notify
+                pinned = moment.pinned
+            }
         }
     }
 
@@ -1663,11 +1696,27 @@ private struct CustomEntryEditor: View {
     }
 
     private func save() {
+        let saved: CustomEntry
         if let entry {
             entry.title = title.trimmed
             entry.values = values
+            saved = entry
         } else {
-            workspace.context.insert(CustomEntry(workspaceID: hub.id, title: title.trimmed, values: values))
+            saved = CustomEntry(workspaceID: hub.id, title: title.trimmed, values: values)
+            workspace.context.insert(saved)
+        }
+        let existing = data.moments.filter { $0.entryID == saved.id }
+        let keep = hasDue || hasPlanned || pinned
+        if !keep {
+            existing.forEach { workspace.context.delete($0) }
+        } else {
+            let moment = existing.first ?? EntryMomentRecord(entryID: saved.id)
+            if existing.isEmpty { workspace.context.insert(moment) }
+            for extra in existing.dropFirst() { workspace.context.delete(extra) }
+            moment.due = hasDue ? dueDate : nil
+            moment.planned = hasPlanned ? plannedDate : nil
+            moment.notify = notify && (hasDue || hasPlanned)
+            moment.pinned = pinned
         }
         workspace.save()
         dismiss()

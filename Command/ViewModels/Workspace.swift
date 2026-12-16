@@ -24,6 +24,8 @@ struct Records {
     var deliveries: [SermonDelivery] = []
     var hubs: [CustomWorkspace] = []
     var entries: [CustomEntry] = []
+    var moments: [EntryMomentRecord] = []
+    var shares: [FolderShare] = []
     var events: [Commitment] = []
     var now = Date()
 
@@ -51,8 +53,25 @@ struct Records {
             guard let when = TrainingPlan.nextStart(program, after: now), when > now else { continue }
             requests.append(AlertRequest(id: "training.\(program.id.uuidString)", title: program.name, date: when))
         }
+        for moment in moments {
+            guard moment.notify else { continue }
+            let dates = [moment.planned, moment.due].compactMap { $0 }.filter { $0 > now }
+            guard let when = dates.min() else { continue }
+            let title = entries.first { $0.id == moment.entryID }?.title ?? "Reminder"
+            requests.append(AlertRequest(id: "entry.\(moment.entryID.uuidString)", title: title, date: when))
+        }
         return requests
     }
+    var entryMoments: [EntryMoment] {
+        moments.compactMap { record in
+            guard let entry = entries.first(where: { $0.id == record.entryID }) else { return nil }
+            let hub = hubs.first { $0.id == entry.workspaceID }
+            return EntryMoment(entryID: entry.id, workspaceID: entry.workspaceID, title: entry.title,
+                               due: record.due, planned: record.planned, notify: record.notify, pinned: record.pinned,
+                               symbol: hub?.symbol ?? "square.grid.2x2.fill", folder: hub?.name ?? "")
+        }
+    }
+    var sharedFolders: Set<UUID> { Set(shares.filter(\.showsOnToday).map(\.workspaceID)) }
     var hasSamples: Bool {
         tasks.contains(where: \.sample) || projects.contains(where: \.sample) || goals.contains(where: \.sample)
             || blocks.contains(where: \.sample) || sessions.contains(where: \.sample) || inbox.contains(where: \.sample)
@@ -218,6 +237,21 @@ enum Editor: Identifiable {
     func remove(_ item: any PersistentModel, close: Bool = false) {
         context.delete(item)
         save(close: close)
+    }
+
+    func discard(_ entry: CustomEntry, moments: [EntryMomentRecord]) {
+        for moment in moments where moment.entryID == entry.id { context.delete(moment) }
+        context.delete(entry)
+        save(close: true)
+    }
+
+    func discard(_ hub: CustomWorkspace, entries: [CustomEntry], moments: [EntryMomentRecord], shares: [FolderShare]) {
+        let ids = Set(entries.filter { $0.workspaceID == hub.id }.map(\.id))
+        for moment in moments where ids.contains(moment.entryID) { context.delete(moment) }
+        for entry in entries where entry.workspaceID == hub.id { context.delete(entry) }
+        for share in shares where share.workspaceID == hub.id { context.delete(share) }
+        context.delete(hub)
+        save()
     }
 
     func toggle(_ task: TaskItem, in data: Records) {
@@ -502,7 +536,46 @@ struct CommandSnapshot: Codable {
         var source: UUID; var name: String; var symbol: String; var colorIndex: Int; var fields: [CustomField]
     }
     struct EntryRecord: Codable {
-        var workspace: UUID; var title: String; var values: [CustomValue]
+        var source: UUID
+        var workspace: UUID
+        var title: String
+        var values: [CustomValue]
+
+        enum CodingKeys: String, CodingKey { case source, workspace, title, values }
+
+        init(source: UUID, workspace: UUID, title: String, values: [CustomValue]) {
+            self.source = source
+            self.workspace = workspace
+            self.title = title
+            self.values = values
+        }
+
+        init(from decoder: Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            source = try box.decodeIfPresent(UUID.self, forKey: .source) ?? UUID()
+            workspace = try box.decode(UUID.self, forKey: .workspace)
+            title = try box.decode(String.self, forKey: .title)
+            values = try box.decodeIfPresent([CustomValue].self, forKey: .values) ?? []
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(source, forKey: .source)
+            try box.encode(workspace, forKey: .workspace)
+            try box.encode(title, forKey: .title)
+            try box.encode(values, forKey: .values)
+        }
+    }
+    struct MomentRecord: Codable {
+        var entry: UUID
+        var due: Date?
+        var planned: Date?
+        var notify: Bool
+        var pinned: Bool
+    }
+    struct ShareRecord: Codable {
+        var workspace: UUID
+        var showsOnToday: Bool
     }
     var areas: [Area]; var projects: [ProjectItem]; var goals: [GoalItem]; var tasks: [TaskRecord]; var blocks: [BlockItem]
     var routines: [RoutineItem]; var routineLogs: [RoutineLogItem]; var inbox: [InboxRecord]
@@ -512,11 +585,24 @@ struct CommandSnapshot: Codable {
     var sermons: [SermonRecord]; var scriptures: [ScriptureRecord]; var outlines: [OutlineRecord]
     var research: [ResearchRecord]; var deliveries: [DeliveryRecord]
     var hubs: [HubRecord]; var entries: [EntryRecord]
+    var moments: [MomentRecord]; var shares: [ShareRecord]
 
-    enum CodingKeys: String, CodingKey {
+    /// Add a stored family here when backup should carry it. `excluded` names what backup leaves out on purpose.
+    static let covered = [
+        "areas", "projects", "goals", "tasks", "blocks", "routines", "routineLogs", "inbox", "sessions", "plans",
+        "exercises", "programs", "workouts", "workoutSets", "marks", "sermons", "scriptures", "outlines", "research", "deliveries",
+        "hubs", "entries", "moments", "shares"
+    ]
+    static let excluded = [
+        "Apple Calendar events stay on the device and are not copied.",
+        "Module layout, availability, and the display name stay in UserDefaults.",
+        "A workout block id and a sermon delivery block id have no source id, so import leaves them unset."
+    ]
+
+    enum CodingKeys: String, CodingKey, CaseIterable {
         case areas, projects, goals, tasks, blocks, routines, routineLogs, inbox, sessions, plans
         case exercises, programs, workouts, workoutSets, marks, sermons, scriptures, outlines, research, deliveries
-        case hubs, entries
+        case hubs, entries, moments, shares
     }
 
     init(_ data: Records) {
@@ -570,7 +656,13 @@ struct CommandSnapshot: Codable {
         research = data.research.map { ResearchRecord(sermon: $0.sermonID, text: $0.text) }
         deliveries = data.deliveries.map { DeliveryRecord(sermon: $0.sermonID, date: $0.date, place: $0.place, recording: $0.recording) }
         hubs = data.hubs.map { HubRecord(source: $0.id, name: $0.name, symbol: $0.symbol, colorIndex: $0.colorIndex, fields: $0.fields) }
-        entries = data.entries.map { EntryRecord(workspace: $0.workspaceID, title: $0.title, values: $0.values) }
+        entries = data.entries.map { EntryRecord(source: $0.id, workspace: $0.workspaceID, title: $0.title, values: $0.values) }
+        let entryIDs = Set(data.entries.map(\.id))
+        moments = data.moments.compactMap { record in
+            guard entryIDs.contains(record.entryID) else { return nil }
+            return MomentRecord(entry: record.entryID, due: record.due, planned: record.planned, notify: record.notify, pinned: record.pinned)
+        }
+        shares = data.shares.map { ShareRecord(workspace: $0.workspaceID, showsOnToday: $0.showsOnToday) }
     }
 
     init(from decoder: Decoder) throws {
@@ -597,6 +689,8 @@ struct CommandSnapshot: Codable {
         deliveries = try box.decodeIfPresent([DeliveryRecord].self, forKey: .deliveries) ?? []
         hubs = try box.decodeIfPresent([HubRecord].self, forKey: .hubs) ?? []
         entries = try box.decodeIfPresent([EntryRecord].self, forKey: .entries) ?? []
+        moments = try box.decodeIfPresent([MomentRecord].self, forKey: .moments) ?? []
+        shares = try box.decodeIfPresent([ShareRecord].self, forKey: .shares) ?? []
     }
 
     func encode(to encoder: Encoder) throws {
@@ -623,6 +717,8 @@ struct CommandSnapshot: Codable {
         try box.encode(deliveries, forKey: .deliveries)
         try box.encode(hubs, forKey: .hubs)
         try box.encode(entries, forKey: .entries)
+        try box.encode(moments, forKey: .moments)
+        try box.encode(shares, forKey: .shares)
     }
 
     func insert(into context: ModelContext) {
@@ -788,9 +884,25 @@ struct CommandSnapshot: Codable {
             context.insert(hub)
             hubsBySource[item.source] = hub
         }
+        var entriesBySource: [UUID: CustomEntry] = [:]
         for item in entries {
             guard let hub = hubsBySource[item.workspace] else { continue }
-            context.insert(CustomEntry(workspaceID: hub.id, title: item.title, values: item.values))
+            let entry = CustomEntry(workspaceID: hub.id, title: item.title, values: item.values)
+            context.insert(entry)
+            entriesBySource[item.source] = entry
+        }
+        for item in moments {
+            guard let entry = entriesBySource[item.entry] else { continue }
+            let moment = EntryMomentRecord(entryID: entry.id)
+            moment.due = item.due
+            moment.planned = item.planned
+            moment.notify = item.notify
+            moment.pinned = item.pinned
+            context.insert(moment)
+        }
+        for item in shares {
+            guard let hub = hubsBySource[item.workspace] else { continue }
+            context.insert(FolderShare(workspaceID: hub.id, showsOnToday: item.showsOnToday))
         }
     }
 }

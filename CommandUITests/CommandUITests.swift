@@ -22,6 +22,21 @@ import XCTest
         XCTAssertTrue(app.buttons["openTask \(title)"].waitForExistence(timeout: 5))
     }
 
+    private func dismissKeyboard() {
+        let keyboard = app.keyboards.firstMatch
+        guard keyboard.exists else { return }
+        if keyboard.buttons["Return"].exists { keyboard.buttons["Return"].tap() }
+        else if keyboard.buttons["return"].exists { keyboard.buttons["return"].tap() }
+        else { app.swipeDown() }
+    }
+
+    private func turnOn(_ toggle: XCUIElement) {
+        guard toggle.value as? String != "1" else { return }
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        if toggle.value as? String != "1" { toggle.tap() }
+        XCTAssertEqual(toggle.value as? String, "1")
+    }
+
     private func relaunch() {
         app.terminate()
         app.launch()
@@ -228,22 +243,13 @@ import XCTest
         XCTAssertTrue(app.staticTexts["Back day"].waitForExistence(timeout: 5))
         app.navigationBars["Training"].buttons.firstMatch.tap()
         app.buttons["Add"].tap()
-        app.buttons["addSermonStudio"].tap()
-        app.buttons["openModule sermon"].tap()
-        app.buttons["newSermon"].tap()
-        let sermon = app.textFields["sermonTitle"]
-        XCTAssertTrue(sermon.waitForExistence(timeout: 5))
-        sermon.tap()
-        sermon.typeText("Case Closed")
-        app.buttons["save"].tap()
-        XCTAssertTrue(app.staticTexts["Case Closed"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["newWorkspace"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["addSermonStudio"].exists)
         relaunch()
         app.tabBars.buttons["Workspace"].tap()
         app.buttons["openModule training"].tap()
         XCTAssertTrue(app.staticTexts["Back day"].waitForExistence(timeout: 8))
-        app.navigationBars["Training"].buttons.firstMatch.tap()
-        app.buttons["openModule sermon"].tap()
-        XCTAssertTrue(app.staticTexts["Case Closed"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["openModule sermon"].exists)
     }
 
     func testCustomWorkspaceKeepsTheFieldsYouChoose() {
@@ -309,7 +315,7 @@ import XCTest
         app.buttons["Add"].tap()
         XCTAssertTrue(app.buttons["Note"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.buttons["Workout"].exists)
-        XCTAssertTrue(app.buttons["Sermon idea"].exists)
+        XCTAssertFalse(app.buttons["Sermon idea"].exists)
         XCTAssertTrue(app.buttons["Reminder"].exists)
         XCTAssertTrue(app.buttons["Detailed task"].exists)
         XCTAssertTrue(app.staticTexts["What's on your mind?"].exists)
@@ -358,5 +364,63 @@ import XCTest
         app.buttons["Done"].tap()
         XCTAssertTrue(app.buttons["openTask My real task"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["Send the client proposal"].exists)
+    }
+
+    func testSearchOpensTheMatchingRecord() {
+        create("Find the spare key")
+        XCTAssertFalse(app.staticTexts["Also today"].exists)
+        app.buttons["search"].tap()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("spare")
+        let hit = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "searchHit task-")).firstMatch
+        XCTAssertTrue(hit.waitForExistence(timeout: 5))
+        hit.tap()
+        XCTAssertTrue(titleField.waitForExistence(timeout: 5))
+    }
+
+    func testFolderEntryAppearsOnTodayAndSurvivesRelaunch() {
+        app.tabBars.buttons["Workspace"].tap()
+        app.buttons["Add"].tap()
+        app.buttons["newWorkspace"].tap()
+        let name = app.textFields["workspaceName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Bills")
+        dismissKeyboard()
+        let share = app.switches["showOnToday"]
+        XCTAssertTrue(share.waitForExistence(timeout: 5))
+        turnOn(share)
+        app.buttons["save"].tap()
+        let folder = app.buttons["openWorkspace Bills"]
+        XCTAssertTrue(folder.waitForExistence(timeout: 5))
+        folder.tap()
+        app.buttons["newEntry"].tap()
+        let title = app.textFields["entryTitle"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.tap()
+        title.typeText("Rent")
+        dismissKeyboard()
+        let pin = app.switches["entryPin"]
+        XCTAssertTrue(pin.waitForExistence(timeout: 5))
+        turnOn(pin)
+        app.buttons["save"].tap()
+        app.navigationBars["Bills"].buttons.firstMatch.tap()
+        app.buttons["workspaceSearch"].tap()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("Rent")
+        let hit = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "searchHit entry-")).firstMatch
+        XCTAssertTrue(hit.waitForExistence(timeout: 5))
+        hit.tap()
+        XCTAssertTrue(app.textFields["entryTitle"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Today"].tap()
+        XCTAssertTrue(app.staticTexts["Also today"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Rent"].exists)
+        relaunch()
+        XCTAssertTrue(app.staticTexts["Rent"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Also today"].exists)
     }
 }

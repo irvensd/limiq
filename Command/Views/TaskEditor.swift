@@ -152,7 +152,15 @@ struct CaptureView: View {
     @State private var showDate = false
     @FocusState private var focused: Bool
 
-    private let lanes: [CaptureKind] = [.task, .note, .workout, .sermon, .reminder]
+    private var sermonCapture: Bool {
+        ModuleStore.load().items.contains { $0.id == .sermon && $0.enabled }
+    }
+
+    private var lanes: [CaptureKind] {
+        var kinds: [CaptureKind] = [.task, .note, .workout, .reminder]
+        if sermonCapture { kinds.insert(.sermon, at: 3) }
+        return kinds
+    }
 
     var body: some View {
         let recent = Array(data.openInbox.prefix(3))
@@ -194,7 +202,13 @@ struct CaptureView: View {
         .toolbar(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .top, spacing: 0) { captureHeader }
         .background { TapOutsideToDismiss { focused = false } }
-        .onAppear { focused = true }
+        .onAppear {
+            focused = true
+            if !sermonCapture, kind == .sermon { kind = .task }
+        }
+        .onChange(of: sermonCapture) { _, on in
+            if !on, kind == .sermon { kind = .task }
+        }
         .sheet(isPresented: $showDate) { dateSheet }
     }
 
@@ -296,7 +310,7 @@ struct CaptureView: View {
     }
 
     private var chips: some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: size.isAccessibilitySize ? 2 : 5)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: size.isAccessibilitySize ? 2 : lanes.count)
         return LazyVGrid(columns: columns, spacing: 8) {
             ForEach(lanes, id: \.self) { lane in
                 Button { kind = lane } label: {
@@ -549,7 +563,9 @@ struct InboxOrganizer: View {
     var body: some View {
         Form {
             Section { Text(item.text).font(.body) }
-            Picker("Type", selection: $kind) { ForEach(CaptureKind.allCases, id: \.self) { Text($0.name) } }
+            Picker("Type", selection: $kind) {
+                ForEach(organizeKinds, id: \.self) { Text($0.name) }
+            }
             Picker("Area", selection: $area) {
                 Text("None").tag(nil as LifeArea?)
                 ForEach(data.activeAreas) { Text($0.name).tag(Optional($0)) }
@@ -567,7 +583,7 @@ struct InboxOrganizer: View {
                 Button("Create active project") { workspace.file(item, as: InboxRouting.project(from: item, area: area, status: .active)) }
                     .disabled(area == nil)
                 Button("Move to parking lot") { workspace.file(item, as: InboxRouting.project(from: item, area: area, status: .parked)) }
-                if !data.sermons.isEmpty {
+                if sermonCapture, !data.sermons.isEmpty {
                     Picker("Sermon", selection: $sermon) {
                         Text("None").tag(nil as Sermon?)
                         ForEach(data.sermons) { Text($0.title).tag(Optional($0)) }
@@ -584,6 +600,14 @@ struct InboxOrganizer: View {
         }
         .navigationTitle("Organize").navigationBarTitleDisplayMode(.inline)
         .toolbar { Button("Close") { dismiss() } }
+    }
+
+    private var sermonCapture: Bool {
+        ModuleStore.load().items.contains { $0.id == .sermon && $0.enabled }
+    }
+
+    private var organizeKinds: [CaptureKind] {
+        CaptureKind.allCases.filter { $0 != .sermon || sermonCapture || kind == .sermon }
     }
 
     private func keep() {

@@ -12,11 +12,16 @@ struct TodayView: View {
     @State private var showLibrary = false
     @State private var showBriefing = false
     @State private var showCapacity = false
+    @State private var showSearch = false
+    @State private var attention = true
+    @State private var route: LifeTarget?
     @AppStorage("focusTarget") private var target = 120
 
     var body: some View {
         let brief = Briefing(data)
         let routines = data.routines.filter { Routines.occurs($0, on: data.now) }
+        let feed = LifeEngine.items(data, moments: data.entryMoments, shared: data.sharedFolders,
+                                    announced: ModuleBridge.cards(data, pinnedOnly: true).map(\.status))
         List {
             Button { showBriefing = true } label: { hero(brief) }
                 .buttonStyle(.plain)
@@ -67,6 +72,28 @@ struct TodayView: View {
                             }
                         }
                         .accessibilityIdentifier("pinnedModule \(card.id.rawValue)")
+                    }
+                }
+            }
+
+            if !feed.isEmpty {
+                DashboardHeader("Also today", expanded: $attention) { }
+                if attention {
+                    ForEach(feed) { item in
+                        Button {
+                            RecordRouter(data: data, workspace: workspace, route: $route, selectTab: { tab = $0 }).open(item.target)
+                        } label: {
+                            Label {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.title).font(.subheadline.weight(.semibold))
+                                    Text(item.detail).font(.caption).foregroundStyle(.secondary)
+                                }
+                            } icon: {
+                                Image(systemName: item.symbol).foregroundStyle(Color.command)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("lifeItem \(item.id)")
                     }
                 }
             }
@@ -139,6 +166,11 @@ struct TodayView: View {
                     Text(summary(brief)).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
                 Spacer(minLength: 8)
+                Button { showSearch = true } label: {
+                    Label("Search", systemImage: "magnifyingglass").font(.title3.bold()).foregroundStyle(.primary)
+                        .frame(width: 44, height: 44).background(Color(.secondarySystemBackground), in: Circle())
+                        .contentShape(Circle())
+                }.accessibilityIdentifier("search")
                 Button { workspace.editor = .settings } label: {
                     Label("Settings", systemImage: "ellipsis").font(.title3.bold()).foregroundStyle(.primary)
                         .frame(width: 44, height: 44).background(Color(.secondarySystemBackground), in: Circle())
@@ -156,6 +188,8 @@ struct TodayView: View {
         .navigationDestination(isPresented: $showLibrary) { TaskLibrary() }
         .navigationDestination(isPresented: $showBriefing) { DailyBriefingView() }
         .navigationDestination(isPresented: $showCapacity) { DayCapacityView() }
+        .navigationDestination(isPresented: $showSearch) { SearchHome(selectTab: { tab = $0 }) }
+        .navigationDestination(item: $route) { RecordPage(target: $0) }
     }
 
     private var greeting: String {
@@ -593,6 +627,130 @@ struct DayPlannerView: View {
                 }.accessibilityIdentifier("reschedule \(task.title)")
                 Button("Pick time") { when = task.due ?? data.now.day.days(1).at(9); moving = task }
             }.font(.subheadline.weight(.medium)).buttonStyle(.borderless)
+        }
+    }
+}
+
+struct SearchHome: View {
+    var selectTab: ((Int) -> Void)? = nil
+    @Environment(\.records) private var data
+    @Environment(Workspace.self) private var workspace
+    @State private var query = ""
+    @State private var route: LifeTarget?
+
+    var body: some View {
+        let hits = LifeSearch.find(query, in: data)
+        VStack(spacing: 0) {
+            TextField("Search", text: $query)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("searchField")
+                .padding(.horizontal, 20)
+                .padding(.vertical, 8)
+            List {
+                if query.trimmed.isEmpty {
+                    ContentUnavailableView("Search", systemImage: "magnifyingglass",
+                                           description: Text("Tasks, projects, goals, notes, ideas, routines, folders, and the schedule."))
+                } else if hits.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                } else {
+                    ForEach(LifeSearch.groups, id: \.self) { group in
+                        let rows = hits.filter { $0.group == group }
+                        if !rows.isEmpty {
+                            Section(group) {
+                                ForEach(rows) { hit in
+                                    searchRow(hit)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Search")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .commandScreen()
+        .navigationDestination(item: $route) { RecordPage(target: $0) }
+    }
+
+    @ViewBuilder private func searchRow(_ hit: SearchHit) -> some View {
+        switch hit.target {
+        case .project, .routine, .folder, .entry, .training, .sermon:
+            NavigationLink { RecordPage(target: hit.target) } label: { searchLabel(hit) }
+                .accessibilityIdentifier("searchHit \(hit.id)")
+        default:
+            Button {
+                RecordRouter(data: data, workspace: workspace, route: $route, selectTab: selectTab).open(hit.target)
+            } label: { searchLabel(hit) }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("searchHit \(hit.id)")
+        }
+    }
+
+    private func searchLabel(_ hit: SearchHit) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(hit.title)
+            if !hit.detail.trimmed.isEmpty {
+                Text(hit.detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct RecordPage: View {
+    @Environment(\.records) private var data
+    let target: LifeTarget
+
+    var body: some View {
+        switch target {
+        case .project(let id):
+            if let project = data.projects.first(where: { $0.id == id }) { ProjectDetailView(project: project) }
+        case .routine(let id):
+            if let routine = data.routines.first(where: { $0.id == id }) { RoutineRun(routine: routine) }
+        case .folder(let id):
+            if let hub = data.hubs.first(where: { $0.id == id }) { CustomWorkspaceHome(hub: hub) }
+        case .entry(let id):
+            if let entry = data.entries.first(where: { $0.id == id }),
+               let hub = data.hubs.first(where: { $0.id == entry.workspaceID }) {
+                CustomEntryEditor(hub: hub, entry: entry)
+            }
+        case .training:
+            ModuleScreen(id: .training)
+        case .sermon(let id):
+            if let sermon = data.sermons.first(where: { $0.id == id }) { SermonDetail(sermon: sermon) }
+        case .task, .inbox, .goal, .block, .event:
+            EmptyView()
+        }
+    }
+}
+
+struct RecordRouter {
+    var data: Records
+    var workspace: Workspace
+    var route: Binding<LifeTarget?>
+    var selectTab: ((Int) -> Void)?
+
+    @MainActor func open(_ target: LifeTarget) {
+        switch target {
+        case .task(let id):
+            guard let task = data.tasks.first(where: { $0.id == id }) else { return }
+            workspace.editor = .task(task)
+        case .inbox(let id):
+            guard let item = data.inbox.first(where: { $0.id == id }) else { return }
+            workspace.editor = .inbox(item)
+        case .goal(let id):
+            guard let goal = data.goals.first(where: { $0.id == id }), let area = goal.area else { return }
+            workspace.editor = .goal(goal, area: area)
+        case .block(let id):
+            guard let block = data.blocks.first(where: { $0.id == id }) else { return }
+            workspace.editor = .block(block, day: block.start)
+        case .event(let id):
+            guard let event = data.events.first(where: { $0.id == id }) else { return }
+            workspace.calendar.selectedDay = event.start
+            selectTab?(3)
+        case .project, .routine, .folder, .entry, .training, .sermon:
+            route.wrappedValue = target
         }
     }
 }

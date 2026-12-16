@@ -603,7 +603,8 @@ enum ModuleID: String, Codable, CaseIterable, Identifiable {
         case .notes: "Capture thoughts, ideas, and next steps."
         }
     }
-    var available: Bool { true }
+    /// Sermon Studio is not a built-in hub. A person who wants one creates a folder.
+    var available: Bool { self != .sermon }
 }
 
 struct ModuleLayout: Codable, Equatable {
@@ -778,4 +779,453 @@ enum ModuleBridge {
             return count == 0 ? "Nothing saved" : "\(count) saved"
         }
     }
+}
+
+enum LifeRole: Equatable {
+    case overdue, reminder, scheduled, upcoming, action, progress
+
+    var rank: Int {
+        switch self {
+        case .overdue: 0
+        case .reminder: 1
+        case .scheduled: 2
+        case .upcoming: 3
+        case .action: 4
+        case .progress: 5
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .overdue: "exclamationmark.circle"
+        case .reminder: "bell"
+        case .scheduled: "clock"
+        case .upcoming: "calendar"
+        case .action: "arrow.right.circle"
+        case .progress: "chart.bar"
+        }
+    }
+}
+
+enum LifeTarget: Hashable {
+    case task(UUID)
+    case inbox(UUID)
+    case project(UUID)
+    case goal(UUID)
+    case routine(UUID)
+    case folder(UUID)
+    case entry(UUID)
+    case block(UUID)
+    case event(String)
+    case training
+    case sermon(UUID)
+}
+
+struct LifeItem: Identifiable, Equatable {
+    var id: String
+    var role: LifeRole
+    var title: String
+    var detail: String
+    var symbol: String
+    var when: Date?
+    var target: LifeTarget
+}
+
+struct EntryMoment: Equatable {
+    var entryID: UUID
+    var workspaceID: UUID
+    var title: String
+    var due: Date?
+    var planned: Date?
+    var notify: Bool
+    var pinned: Bool
+    var symbol = "square.grid.2x2.fill"
+    var folder = ""
+}
+
+struct SearchHit: Identifiable, Equatable {
+    var id: String
+    var group: String
+    var title: String
+    var detail: String
+    var target: LifeTarget
+}
+
+/// Rows for commitments Today is not already showing. A module adds a `TodaySource`.
+enum LifeEngine {
+    static let limit = 8
+    private static let sources: [any TodaySource] = [TaskSource(), TrainingSource(), FolderSource(), ProgressSource()]
+
+    static func items(_ data: Records, moments: [EntryMoment], shared: Set<UUID>, announced: [String] = []) -> [LifeItem] {
+        let input = LifeInput(data: data, moments: moments, shared: shared, announced: announced)
+        let rows = sources.flatMap { $0.items(input) }
+        return Array(rows.sorted(by: ordered).prefix(limit))
+    }
+
+    private static func ordered(_ lhs: LifeItem, _ rhs: LifeItem) -> Bool {
+        if lhs.role.rank != rhs.role.rank { return lhs.role.rank < rhs.role.rank }
+        let left = lhs.when ?? .distantFuture
+        let right = rhs.when ?? .distantFuture
+        if left != right { return left < right }
+        return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+    }
+}
+
+protocol TodaySource {
+    func items(_ input: LifeInput) -> [LifeItem]
+}
+
+/// One title is one commitment. The copy already on Today keeps the row.
+final class LifeInput {
+    let data: Records
+    let moments: [EntryMoment]
+    let shared: Set<UUID>
+    let announced: [String]
+    let brief: Briefing
+    private var titles = Set<String>()
+    private var keys = Set<String>()
+
+    init(data: Records, moments: [EntryMoment], shared: Set<UUID>, announced: [String]) {
+        self.data = data
+        self.moments = moments
+        self.shared = shared
+        self.announced = announced
+        brief = Briefing(data)
+        for task in brief.priorities {
+            titles.insert(normalized(task.title))
+            keys.insert("task-\(task.id.uuidString)")
+        }
+        for event in brief.next.prefix(3) {
+            titles.insert(normalized(event.title))
+            keys.insert(Self.key(for: event))
+        }
+    }
+
+    func claim(key: String, title: String) -> Bool {
+        let name = normalized(title)
+        guard !name.isEmpty, !keys.contains(key), !titles.contains(name) else { return false }
+        keys.insert(key)
+        titles.insert(name)
+        return true
+    }
+
+    func shown(_ title: String) -> Bool {
+        announced.contains { $0 == title || $0.hasPrefix("\(title) · ") }
+    }
+
+    static func key(for event: Commitment) -> String {
+        if let block = event.block { return "block-\(block.id.uuidString)" }
+        return "event-\(event.id)"
+    }
+
+    private func normalized(_ title: String) -> String { title.trimmed.lowercased() }
+}
+
+private struct TaskSource: TodaySource {
+    func items(_ input: LifeInput) -> [LifeItem] {
+        var rows: [LifeItem] = []
+        for task in input.brief.overdue {
+            rows.append(contentsOf: row(input, task, role: .overdue, when: task.due))
+        }
+        for task in input.brief.upcoming {
+            let role: LifeRole = task.notify ? .reminder : .upcoming
+            rows.append(contentsOf: row(input, task, role: role, when: task.due))
+        }
+        for task in input.data.tasks where task.open {
+            guard let planned = task.planned, planned.day == input.data.now.day else { continue }
+            rows.append(contentsOf: row(input, task, role: .scheduled, when: planned))
+        }
+        for event in input.brief.next.dropFirst(3) {
+            let key = LifeInput.key(for: event)
+            guard input.claim(key: key, title: event.title) else { continue }
+            let target: LifeTarget = event.block.map { .block($0.id) } ?? .event(event.id)
+            rows.append(LifeItem(id: key, role: .scheduled, title: event.title, detail: "Scheduled", symbol: LifeRole.scheduled.symbol, when: event.start, target: target))
+        }
+        return rows
+    }
+
+    private func row(_ input: LifeInput, _ task: TaskItem, role: LifeRole, when: Date?) -> [LifeItem] {
+        let key = "task-\(task.id.uuidString)"
+        guard input.claim(key: key, title: task.title) else { return [] }
+        let name: String
+        switch role {
+        case .overdue: name = "Overdue"
+        case .reminder: name = "Reminder"
+        case .scheduled: name = "Scheduled"
+        case .upcoming: name = "Upcoming"
+        case .action: name = "Pinned"
+        case .progress: name = "Logged"
+        }
+        return [LifeItem(id: key, role: role, title: task.title, detail: name, symbol: role.symbol, when: when, target: .task(task.id))]
+    }
+}
+
+private struct TrainingSource: TodaySource {
+    func items(_ input: LifeInput) -> [LifeItem] {
+        guard let next = TrainingPlan.upcoming(input.data) else { return [] }
+        let today = next.when.day == input.data.now.day
+        let tomorrow = next.when.day == input.data.now.day.days(1)
+        let program = input.data.programs.first { $0.name == next.title }
+        let loggedToday = input.data.workouts.contains {
+            $0.start.day == input.data.now.day && ($0.title == next.title || $0.programID == program?.id)
+        }
+        guard today || (tomorrow && !loggedToday) else { return [] }
+        let token = program?.id.uuidString ?? next.title
+        let key = "training-\(token)"
+        guard input.claim(key: key, title: next.title) else { return [] }
+        if input.shown(next.title) { return [] }
+        let live = input.data.workouts.contains { $0.end > input.data.now && $0.title == next.title }
+        let role: LifeRole = live ? .scheduled : (today ? .action : .upcoming)
+        let detail = live ? "Scheduled" : (today ? "Log the session" : "Upcoming")
+        return [LifeItem(id: key, role: role, title: next.title, detail: detail, symbol: "dumbbell.fill", when: next.when, target: .training)]
+    }
+}
+
+private struct FolderSource: TodaySource {
+    func items(_ input: LifeInput) -> [LifeItem] {
+        let now = input.data.now
+        var rows: [LifeItem] = []
+        for moment in input.moments where input.shared.contains(moment.workspaceID) {
+            let overdue = moment.due.map { $0 < now } ?? false
+            let dueSoon = moment.due.map { $0 < now.day.days(3) } ?? false
+            let plannedSoon = moment.planned.map { $0.day == now.day || $0.day == now.day.days(1) } ?? false
+            guard moment.pinned || overdue || dueSoon || plannedSoon else { continue }
+            let key = "entry-\(moment.entryID.uuidString)"
+            guard input.claim(key: key, title: moment.title) else { continue }
+            let role: LifeRole
+            if overdue { role = .overdue }
+            else if moment.notify && (dueSoon || plannedSoon) { role = .reminder }
+            else if moment.planned?.day == now.day { role = .scheduled }
+            else if moment.pinned && !dueSoon && !plannedSoon { role = .action }
+            else { role = .upcoming }
+            let name: String
+            switch role {
+            case .overdue: name = "Overdue"
+            case .reminder: name = "Reminder"
+            case .scheduled: name = "Scheduled"
+            case .upcoming: name = "Upcoming"
+            case .action: name = "Pinned"
+            case .progress: name = "Logged"
+            }
+            let detail = moment.folder.isEmpty ? name : "\(moment.folder) · \(name)"
+            rows.append(LifeItem(id: key, role: role, title: moment.title, detail: detail, symbol: moment.symbol, when: moment.due ?? moment.planned, target: .entry(moment.entryID)))
+        }
+        return rows
+    }
+}
+
+private struct ProgressSource: TodaySource {
+    func items(_ input: LifeInput) -> [LifeItem] {
+        let today = Set(input.data.workouts.filter { $0.start.day == input.data.now.day }.map(\.id))
+        let volume = TrainingPlan.volume(input.data.sets.filter { today.contains($0.sessionID) })
+        guard volume > 0 else { return [] }
+        let key = "progress-training"
+        guard input.claim(key: key, title: "Training logged") else { return [] }
+        return [LifeItem(id: key, role: .progress, title: "Training logged", detail: "\(Int(volume.rounded())) lifted", symbol: LifeRole.progress.symbol, when: nil, target: .training)]
+    }
+}
+
+protocol SearchSource {
+    var group: String { get }
+    func hits(matching query: String, in data: Records) -> [SearchHit]
+}
+
+extension SearchSource {
+    func matches(_ query: String, _ parts: String...) -> Bool {
+        parts.contains { !$0.isEmpty && $0.localizedStandardContains(query) }
+    }
+
+    func capped(_ hits: [SearchHit]) -> [SearchHit] {
+        Array(hits.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }.prefix(30))
+    }
+}
+
+/// Grouped local search. A module adds a `SearchSource` and leaves this screen alone.
+enum LifeSearch {
+    static let groups = ["Tasks", "Projects", "Goals", "Notes", "Ideas", "Reminders", "Routines", "Training", "Sermons", "Workspaces", "Entries", "Schedule"]
+    private static let sources: [any SearchSource] = [
+        TaskSearch(), ProjectSearch(), GoalSearch(), InboxSearch(kind: .note, group: "Notes", prefix: "note"),
+        InboxSearch(kind: .idea, group: "Ideas", prefix: "idea"), InboxSearch(kind: .reminder, group: "Reminders", prefix: "reminder"),
+        RoutineSearch(), TrainingSearch(), SermonSearch(), FolderSearch(), EntrySearch(), ScheduleSearch()
+    ]
+
+    static func find(_ raw: String, in data: Records) -> [SearchHit] {
+        let query = raw.trimmed
+        guard !query.isEmpty else { return [] }
+        return sources.flatMap { $0.hits(matching: query, in: data) }
+    }
+}
+
+private struct TaskSearch: SearchSource {
+    let group = "Tasks"
+    func hits(matching query: String, in data: Records) -> [SearchHit] {
+        var rows: [SearchHit] = []
+        for task in data.tasks where matches(query, task.title, task.notes, task.area?.name ?? "") {
+            let detail = task.completed == nil ? task.notes : "Done"
+            rows.append(SearchHit(id: "task-\(task.id.uuidString)", group: group, title: task.title, detail: detail, target: .task(task.id)))
+        }
+        for item in data.inbox where !item.archived && item.kind == .task && matches(query, item.text) {
+            rows.append(SearchHit(id: "inbox-\(item.id.uuidString)", group: group, title: item.text, detail: "Inbox", target: .inbox(item.id)))
+        }
+        return capped(rows)
+    }
+}
+
+private struct ProjectSearch: SearchSource {
+    let group = "Projects"
+    func hits(matching query: String, in data: Records) -> [SearchHit] {
+        capped(data.projects.filter { matches(query, $0.title, $0.notes, $0.area?.name ?? "") }.map {
+            SearchHit(id: "project-\($0.id.uuidString)", group: group, title: $0.title, detail: $0.area?.name ?? "", target: .project($0.id))
+        })
+    }
+}
+
+private struct GoalSearch: SearchSource {
+    let group = "Goals"
+    func hits(matching query: String, in data: Records) -> [SearchHit] {
+        capped(data.goals.filter { matches(query, $0.title, $0.unit, $0.area?.name ?? "") }.map {
+            SearchHit(id: "goal-\($0.id.uuidString)", group: group, title: $0.title, detail: $0.area?.name ?? "", target: .goal($0.id))
+        })
+    }
+}
+
+private struct InboxSearch: SearchSource {
+    let kind: CaptureKind
+    let group: String
+    let prefix: String
+    func hits(matching query: String, in data: Records) -> [SearchHit] {
+        capped(data.inbox.filter { !$0.archived && $0.kind == kind && matches(query, $0.text) }.map {
+            SearchHit(id: "\(prefix)-\($0.id.uuidString)", group: group, title: $0.text, detail: "", target: .inbox($0.id))
+        })
+    }
+}
+
+private struct RoutineSearch: SearchSource {
+    let group = "Routines"
+    func hits(matching query: String, in data: Records) -> [SearchHit] {
+        capped(data.routines.filter { matches(query, $0.title, $0.steps.map(\.title).joined(separator: " ")) }.map {
+            SearchHit(id: "routine-\($0.id.uuidString)", group: group, title: $0.title, detail: "", target: .routine($0.id))
+        })
+    }
+}
+
+private struct TrainingSearch: SearchSource {
+    let group = "Training"
+    func hits(matching query: String, in data: Records) -> [SearchHit] {
+        var rows: [SearchHit] = []
+        for program in data.programs where matches(query, program.name, program.goal) {
+            rows.append(SearchHit(id: "program-\(program.id.uuidString)", group: group, title: program.name, detail: program.goal, target: .training))
+        }
+        for exercise in data.exercises where matches(query, exercise.name, exercise.notes) {
+            rows.append(SearchHit(id: "exercise-\(exercise.id.uuidString)", group: group, title: exercise.name, detail: "", target: .training))
+        }
+        for session in data.workouts where matches(query, session.title) {
+            rows.append(SearchHit(id: "workout-\(session.id.uuidString)", group: group, title: session.title, detail: "", target: .training))
+        }
+        for item in data.inbox where !item.archived && item.kind == .workout && matches(query, item.text) {
+            rows.append(SearchHit(id: "workout-inbox-\(item.id.uuidString)", group: group, title: item.text, detail: "Inbox", target: .inbox(item.id)))
+        }
+        return capped(rows)
+    }
+}
+
+private struct SermonSearch: SearchSource {
+    let group = "Sermons"
+    func hits(matching query: String, in data: Records) -> [SearchHit] {
+        var rows: [SearchHit] = []
+        for sermon in data.sermons {
+            let notes = data.research.filter { $0.sermonID == sermon.id }.map(\.text).joined(separator: " ")
+            let verses = data.scriptures.filter { $0.sermonID == sermon.id }.map(\.reference).joined(separator: " ")
+            let outline = data.outlines.filter { $0.sermonID == sermon.id }.map(\.heading).joined(separator: " ")
+            guard matches(query, sermon.title, sermon.scripture, sermon.manuscript, notes, verses, outline) else { continue }
+            rows.append(SearchHit(id: "sermon-\(sermon.id.uuidString)", group: group, title: sermon.title, detail: sermon.scripture, target: .sermon(sermon.id)))
+        }
+        for item in data.inbox where !item.archived && item.kind == .sermon && matches(query, item.text) {
+            rows.append(SearchHit(id: "sermon-inbox-\(item.id.uuidString)", group: group, title: item.text, detail: "Inbox", target: .inbox(item.id)))
+        }
+        return capped(rows)
+    }
+}
+
+private struct FolderSearch: SearchSource {
+    let group = "Workspaces"
+    func hits(matching query: String, in data: Records) -> [SearchHit] {
+        capped(data.hubs.filter { matches(query, $0.name, $0.fields.map(\.name).joined(separator: " ")) }.map {
+            SearchHit(id: "folder-\($0.id.uuidString)", group: group, title: $0.name, detail: $0.fields.map(\.name).joined(separator: ", "), target: .folder($0.id))
+        })
+    }
+}
+
+private struct EntrySearch: SearchSource {
+    let group = "Entries"
+    func hits(matching query: String, in data: Records) -> [SearchHit] {
+        capped(data.entries.filter { entry in
+            let hub = data.hubs.first { $0.id == entry.workspaceID }?.name ?? ""
+            return matches(query, entry.title, entry.values.map(\.text).joined(separator: " "), hub)
+        }.map { entry in
+            let hub = data.hubs.first { $0.id == entry.workspaceID }?.name ?? ""
+            return SearchHit(id: "entry-\(entry.id.uuidString)", group: group, title: entry.title, detail: hub, target: .entry(entry.id))
+        })
+    }
+}
+
+private struct ScheduleSearch: SearchSource {
+    let group = "Schedule"
+    func hits(matching query: String, in data: Records) -> [SearchHit] {
+        var rows: [SearchHit] = []
+        var seen = Set<String>()
+        for block in data.blocks where matches(query, block.title, block.area?.name ?? "") {
+            seen.insert(stamp(block.title, block.start))
+            rows.append(SearchHit(id: "block-\(block.id.uuidString)", group: group, title: block.title, detail: "", target: .block(block.id)))
+        }
+        for event in data.events where event.block == nil && matches(query, event.title) && seen.insert(stamp(event.title, event.start)).inserted {
+            rows.append(SearchHit(id: "event-\(event.id)", group: group, title: event.title, detail: "Calendar", target: .event(event.id)))
+        }
+        return capped(rows)
+    }
+
+    private func stamp(_ title: String, _ start: Date) -> String {
+        "\(title.trimmed.lowercased())|\(start.timeIntervalSince1970)"
+    }
+}
+
+/// How a module shares Today, search, reminders, and backup without a new tab.
+struct ModuleContract: Equatable {
+    var id: String
+    var owns: String
+    var shares: String
+    var screen: Bool
+
+    static let all: [ModuleContract] = [
+        ModuleContract(
+            id: "training",
+            owns: "Programs, exercises, sessions, sets, and personal records.",
+            shares: "Today, reminders, search, and backup.",
+            screen: true
+        ),
+        ModuleContract(
+            id: "sermon",
+            owns: "Sermon, scripture, outline, research, and delivery records already in the store.",
+            shares: "Backup and search. Not a workspace module and not a capture choice.",
+            screen: false
+        ),
+        ModuleContract(
+            id: "people",
+            owns: "No records yet. A person, a next touch, and a note would stay separate from tasks.",
+            shares: "Today, reminders, search, and backup when the records exist.",
+            screen: false
+        ),
+        ModuleContract(
+            id: "money",
+            owns: "No records yet. A bill would keep its amount and due date instead of becoming a task.",
+            shares: "Today, reminders, search, and backup when the records exist.",
+            screen: false
+        ),
+        ModuleContract(
+            id: "health",
+            owns: "No records yet. A check-in would stay separate from training sets.",
+            shares: "Today, reminders, search, and backup when the records exist.",
+            screen: false
+        )
+    ]
 }

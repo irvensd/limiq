@@ -6,11 +6,11 @@ Workspace is the second tab. It lists modules. It does not replace tasks, projec
 
 SwiftData still stores LifeArea, Project, TaskItem, Goal, ScheduleBlock, FocusSession, InboxItem, DailyPlan, Routine, and RoutineLog. Ranking, capacity, the daily plan, reminders, and calendar reads are unchanged. A module reads those records. It does not keep a second copy of a task or a time block.
 
-A new workspace shows Projects, Training, Goals, Routines, and Notes & Ideas. Sermon Studio stays off until it is added. Notes & Ideas is a view of note and idea captures already in the inbox. A folder you create stores its own fields and entries on the phone.
+A new workspace shows Projects, Training, Goals, Routines, and Notes & Ideas. Notes & Ideas is a view of note and idea captures already in the inbox. Anything else is a folder the person creates, with the fields they choose. There is no built-in Sermon Studio.
 
 ## Catalog
 
-`ModuleID` names the six built-in modules. `ModuleLayout` stores order, enabled, and pinned for each one. `ModuleStore` writes that layout to UserDefaults under `moduleLayout.<store name>`. A missing layout is the starter set: Projects, Training, Goals, Routines, and Notes & Ideas on. Sermon Studio is off until it is added. Nothing is pinned.
+`ModuleID` names the six built-in modules. `ModuleLayout` stores order, enabled, and pinned for each one. `ModuleStore` writes that layout to UserDefaults under `moduleLayout.<store name>`. A missing layout is the starter set: Projects, Training, Goals, Routines, and Notes & Ideas on. Nothing is pinned. Sermon Studio is not a module someone can turn on.
 
 `normalized()` drops a duplicate id, appends an id the installed app knows about, and forces an unavailable module off. Turning a module off also clears its pin.
 
@@ -21,11 +21,19 @@ A new workspace shows Projects, Training, Goals, Routines, and Notes & Ideas. Se
 
 `merged` keeps the first copy of an identifier. A task linked to both a project and a goal can appear in two signals and still be one task in the merged list. No module inserts a task, a block, or a notification from this bridge.
 
-Pins are the only module rows added to Today and Review. With nothing pinned, those screens look as they did before.
+Pins are status cards on Today and Review. `LifeEngine` adds a separate “Also today” section for commitments those cards and the existing Today sections are not already showing. An empty result hides the section. A future module adds a `TodaySource`. It does not get a new tab.
 
 ## Backup
 
-`CommandSnapshot` now also carries routines, routine logs, inbox items, focus sessions, and daily plans. Older files omit those keys and still decode. Import still adds copies with new record identifiers. It does not delete or merge what is already on the phone.
+`CommandSnapshot.covered` is the list of stored families the file carries: areas, projects, goals, tasks, blocks, routines, logs, inbox, focus sessions, daily plans, training records, sermon records, custom folders, entries, entry deadlines, and the Today switch for a folder. Older files omit later keys and still decode. Import still adds copies with new record identifiers. It does not delete or merge what is already on the phone.
+
+Left out on purpose, in `CommandSnapshot.excluded`:
+
+- Apple Calendar events stay on the device.
+- Module layout, availability, and the display name stay in UserDefaults.
+- A workout’s block id and a sermon delivery’s block id have no source id, so import leaves them unset.
+
+Entry files written before deadlines existed omit `source` on an entry. They still import. A deadline is kept only when the entry in the file has a source id.
 
 Copied relationships point at the new records:
 
@@ -51,6 +59,8 @@ Today, when Training is pinned, shows the next session’s title and time. Plan 
 
 ## Sermon Studio
 
+Sermon Studio is not a workspace module and Capture does not offer a sermon idea. The records below stay in the store so an existing backup still restores. Search can open one. A person who wants a preaching folder creates a normal folder.
+
 - **Sermon.** Title, scripture summary, stage, and an optional area. Stages are idea, research, outline, manuscript, ready, and delivered.
 - **Scripture reference.** Sermon id, reference text, and a short note. Stored as text, not fetched from a service.
 - **Outline section.** Sermon id, order, heading, and body.
@@ -64,11 +74,19 @@ Preparation tasks are normal `TaskItem` records whose notes or a stored task id 
 
 Notes and ideas are `InboxItem` values. The Workspace screen is a filtered searchable view of those captures. Organizing one uses the same inbox path as Capture. There is no second note store.
 
-A folder you add is separate. It keeps the fields you name, such as Scripture, and the entries you write in those fields. Those records stay on the phone.
+A folder you add is separate. It keeps the fields you name, such as Scripture, and the entries you write in those fields. Those records stay on the phone. “Show on Today” is off until the person turns it on. An entry can also store a due date, a scheduled time, a reminder, and a pin without becoming a task.
+
+## Today and search
+
+`LifeEngine` reads stored records and returns at most eight rows. It skips a task already in the top priorities, a commitment already in the first three events, and a second row with the same title. Folder rows appear only for a folder with Show on Today on, and only when the entry is overdue, due within two days, scheduled today or tomorrow, or pinned. Training adds the next session when it is today or tomorrow and that name is not already on the agenda or a pin. A logged session can add one progress row.
+
+Search is a field on Today and on Workspace. `LifeSearch` groups hits for tasks, projects, goals, notes, ideas, reminders, routines, training, sermons, folders, entries, and schedule blocks. A calendar event with the same title and start as a block is not a second hit. A future module adds a `SearchSource`. Sets, personal records, focus sessions, and daily plans are not their own rows. The session, the task, and the block are.
+
+`ModuleContract.all` names training, sermon, people, money, and health. Training is the only one with a workspace screen. People, money, and health have no records and no screens. Each would keep its own records and share Today, reminders, search, and backup. None of them add a tab.
 
 ## V1.8 sequence
 
 1. Notes & Ideas as a Workspace view over the inbox. This screen is on.
 2. Training records, one session log, backup remap, and a pin that reads the next session. This screen is on.
-3. Sermon records, stages, backup remap, and task links. This screen is on.
+3. Sermon records remain for backup and search. The built-in Sermon Studio screen is not offered.
 4. Only after a module can contribute real cards and signals should `ModuleID.available` return true for it.

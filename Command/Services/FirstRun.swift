@@ -28,6 +28,32 @@ enum FirstRun {
             changed = true
         }
         if changed { try context.save() }
+        try foldExistingSermons(context)
+    }
+
+    /// A sermon hub is not offered to everyone. Sermons already on this phone become an ordinary folder once.
+    private static func foldExistingSermons(_ context: ModelContext) throws {
+        let key = "sermonFolderFolded.\(AppLaunch.storeName)"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        let sermons = try context.fetch(FetchDescriptor<Sermon>())
+        let folders = try context.fetch(FetchDescriptor<CustomWorkspace>())
+        guard !sermons.isEmpty, !folders.contains(where: { $0.name == "Sermon Studio" }) else { return }
+        let scripture = CustomField(name: "Scripture")
+        let stage = CustomField(name: "Stage")
+        var fields = [scripture, stage]
+        let manuscript = CustomField(name: "Manuscript", kind: .note)
+        if sermons.contains(where: { !$0.manuscript.trimmed.isEmpty }) { fields.append(manuscript) }
+        let hub = CustomWorkspace("Sermon Studio", symbol: "book.closed.fill", colorIndex: 0, fields: fields)
+        context.insert(hub)
+        for sermon in sermons {
+            var values = [CustomValue(field: scripture.id, text: sermon.scripture), CustomValue(field: stage.id, text: sermon.stage.name)]
+            if fields.contains(where: { $0.id == manuscript.id }) {
+                values.append(CustomValue(field: manuscript.id, text: sermon.manuscript))
+            }
+            context.insert(CustomEntry(workspaceID: hub.id, title: sermon.title, values: values.filter { !$0.text.trimmed.isEmpty }))
+        }
+        try context.save()
     }
 
     static func loadExamples(_ context: ModelContext, now: Date = .now) throws {

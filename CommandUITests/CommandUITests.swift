@@ -173,7 +173,8 @@ import XCTest
         XCTAssertTrue(app.buttons["openModule goals"].exists)
         XCTAssertTrue(app.buttons["openModule routines"].exists)
         XCTAssertTrue(app.buttons["openModule training"].exists)
-        XCTAssertTrue(app.buttons["openModule sermon"].exists)
+        XCTAssertTrue(app.buttons["openModule notes"].exists)
+        XCTAssertFalse(app.buttons["openModule sermon"].exists)
         app.buttons["openModule projects"].tap()
         XCTAssertTrue(app.buttons["newProject"].waitForExistence(timeout: 5))
         app.tabBars.buttons["Today"].tap()
@@ -185,7 +186,8 @@ import XCTest
     func testWorkspaceModuleSettingsPersist() {
         app.tabBars.buttons["Workspace"].tap()
         XCTAssertTrue(app.buttons["openModule goals"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["openModule sermon"].exists)
+        XCTAssertTrue(app.buttons["openModule notes"].exists)
+        XCTAssertFalse(app.buttons["openModule sermon"].exists)
         app.buttons["workspaceMenu"].tap()
         app.buttons["workspaceSettings"].tap()
         let goals = app.switches["moduleEnabled goals"]
@@ -209,11 +211,7 @@ import XCTest
         XCTAssertFalse(app.buttons["openModule goals"].exists)
         XCTAssertTrue(app.buttons["openModule routines"].exists)
         XCTAssertFalse(app.staticTexts["Training, not in this version"].exists)
-        app.buttons["workspaceMenu"].tap()
-        app.buttons["workspaceSettings"].tap()
-        let later = app.staticTexts["Notes & Ideas, not in this version"]
-        if !later.waitForExistence(timeout: 2) { app.swipeUp() }
-        XCTAssertTrue(later.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["openModule notes"].exists)
     }
 
     func testTrainingAndSermonPersist() {
@@ -229,6 +227,8 @@ import XCTest
         app.buttons["save"].tap()
         XCTAssertTrue(app.staticTexts["Back day"].waitForExistence(timeout: 5))
         app.navigationBars["Training"].buttons.firstMatch.tap()
+        app.buttons["Add"].tap()
+        app.buttons["addSermonStudio"].tap()
         app.buttons["openModule sermon"].tap()
         app.buttons["newSermon"].tap()
         let sermon = app.textFields["sermonTitle"]
@@ -244,6 +244,42 @@ import XCTest
         app.navigationBars["Training"].buttons.firstMatch.tap()
         app.buttons["openModule sermon"].tap()
         XCTAssertTrue(app.staticTexts["Case Closed"].waitForExistence(timeout: 5))
+    }
+
+    func testCustomWorkspaceKeepsTheFieldsYouChoose() {
+        app.tabBars.buttons["Workspace"].tap()
+        app.buttons["Add"].tap()
+        app.buttons["newWorkspace"].tap()
+        let name = app.textFields["workspaceName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Messages")
+        app.buttons["addWorkspaceField"].tap()
+        let field = app.textFields["fieldName 0"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("Scripture")
+        app.buttons["save"].tap()
+        let folder = app.buttons["openWorkspace Messages"]
+        XCTAssertTrue(folder.waitForExistence(timeout: 5))
+        folder.tap()
+        app.buttons["newEntry"].tap()
+        let title = app.textFields["entryTitle"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.tap()
+        title.typeText("Sunday")
+        let scripture = app.textFields["entryField Scripture"]
+        scripture.tap()
+        scripture.typeText("Romans 8")
+        app.buttons["save"].tap()
+        XCTAssertTrue(app.staticTexts["Sunday"].waitForExistence(timeout: 5))
+        relaunch()
+        app.tabBars.buttons["Workspace"].tap()
+        XCTAssertTrue(app.buttons["openWorkspace Messages"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["openModule sermon"].exists)
+        app.buttons["openWorkspace Messages"].tap()
+        XCTAssertTrue(app.staticTexts["Sunday"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Romans 8"].exists)
     }
 
     func testEditAvailabilityPersists() {

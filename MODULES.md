@@ -6,11 +6,11 @@ Workspace is the second tab. It lists modules. It does not replace tasks, projec
 
 SwiftData still stores LifeArea, Project, TaskItem, Goal, ScheduleBlock, FocusSession, InboxItem, DailyPlan, Routine, and RoutineLog. Ranking, capacity, the daily plan, reminders, and calendar reads are unchanged. A module reads those records. It does not keep a second copy of a task or a time block.
 
-Training and Sermon Studio store their records in the on-device SwiftData store. Notes & Ideas is still a name in the catalog. It has no screen and cannot be turned on.
+A new workspace shows Projects, Training, Goals, Routines, and Notes & Ideas. Sermon Studio stays off until it is added. Notes & Ideas is a view of note and idea captures already in the inbox. A folder you create stores its own fields and entries on the phone.
 
 ## Catalog
 
-`ModuleID` names the six modules. `ModuleLayout` stores order, enabled, and pinned for each one. `ModuleStore` writes that layout to UserDefaults under `moduleLayout.<store name>`. A missing layout is the standard one: Projects, Goals, and Routines on, nothing pinned, unfinished modules off.
+`ModuleID` names the six built-in modules. `ModuleLayout` stores order, enabled, and pinned for each one. `ModuleStore` writes that layout to UserDefaults under `moduleLayout.<store name>`. A missing layout is the starter set: Projects, Training, Goals, Routines, and Notes & Ideas on. Sermon Studio is off until it is added. Nothing is pinned.
 
 `normalized()` drops a duplicate id, appends an id the installed app knows about, and forces an unavailable module off. Turning a module off also clears its pin.
 
@@ -60,13 +60,15 @@ Today, when Training is pinned, shows the next session’s title and time. Plan 
 
 Preparation tasks are normal `TaskItem` records whose notes or a stored task id list on the sermon points at them. Completing a task uses the existing completion path. A delivered sermon can leave a block on Plan. Review can count sermons delivered in the week without adding them to the task-completion ring. Capture can later file an inbox item into a sermon the way it already files a task or a project, once, so the inbox row is removed.
 
-## Notes & Ideas (not built)
+## Notes & Ideas
 
-Do not add a parallel note store. Notes and ideas are already `InboxItem` values. The module, when it is built, is a filtered searchable view of the inbox plus the convert, archive, and delete actions that already exist. Search matches text the user typed. Converting to a task or a project keeps the current one-time file path. Converting to a sermon waits until Sermon Studio exists and uses that same path. Categories, if needed, are a short label on the inbox item with a default, so older inbox rows remain valid.
+Notes and ideas are `InboxItem` values. The Workspace screen is a filtered searchable view of those captures. Organizing one uses the same inbox path as Capture. There is no second note store.
+
+A folder you add is separate. It keeps the fields you name, such as Scripture, and the entries you write in those fields. Those records stay on the phone.
 
 ## V1.8 sequence
 
-1. Notes & Ideas as a Workspace view over the inbox. No new model. Turn that catalog entry on only when search and the existing convert actions are in that screen.
+1. Notes & Ideas as a Workspace view over the inbox. This screen is on.
 2. Training records, one session log, backup remap, and a pin that reads the next session. This screen is on.
 3. Sermon records, stages, backup remap, and task links. This screen is on.
 4. Only after a module can contribute real cards and signals should `ModuleID.available` return true for it.

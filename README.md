@@ -44,7 +44,7 @@ The Areas tab is now Projects. Life areas remain the categories behind projects,
 
 ## V1.7 workspace
 
-The Projects tab is now Workspace. Projects, Goals, and Routines are modules inside it. Training, Sermon Studio, and Notes & Ideas stay off until they exist. See `MODULES.md`.
+The Projects tab is now Workspace. A new workspace shows Projects, Training, Goals, Routines, and Notes & Ideas. Sermon Studio and any folder you create are added when you want them. See `MODULES.md`.
 
 - A module can be hidden, reordered, or pinned. Pins also appear on Today and Review.
 - Export and import now include routines, routine logs, inbox items, focus sessions, and saved daily plans. Older files still import. Import adds copies and rewires their relationships. It does not replace what is already on the phone.

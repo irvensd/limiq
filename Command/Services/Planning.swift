@@ -603,8 +603,7 @@ enum ModuleID: String, Codable, CaseIterable, Identifiable {
         case .notes: "Capture thoughts, ideas, and next steps."
         }
     }
-    /// Notes stays off until that screen is a view over the inbox.
-    var available: Bool { self != .notes }
+    var available: Bool { true }
 }
 
 struct ModuleLayout: Codable, Equatable {
@@ -615,16 +614,18 @@ struct ModuleLayout: Codable, Equatable {
     }
 
     var items: [Item]
-    /// 2 turns Training and Sermon Studio on once for layouts saved before those modules existed.
+    /// 3 is the starter set. Earlier catalogs turned Sermon Studio on for everyone and left Notes off.
     var catalog: Int
 
-    init(items: [Item], catalog: Int = 2) {
+    static let starter: Set<ModuleID> = [.projects, .training, .goals, .routines, .notes]
+
+    init(items: [Item], catalog: Int = 3) {
         self.items = items
         self.catalog = catalog
     }
 
     static var standard: Self {
-        Self(items: ModuleID.allCases.map { Item(id: $0, enabled: $0.available, pinned: false) }, catalog: 2)
+        Self(items: ModuleID.allCases.map { Item(id: $0, enabled: starter.contains($0), pinned: false) }, catalog: 3)
     }
 
     var pinned: [Item] { items.filter { $0.pinned && $0.enabled && $0.id.available } }
@@ -644,15 +645,23 @@ struct ModuleLayout: Codable, Equatable {
             kept.append(copy)
         }
         for id in ModuleID.allCases where !seen.contains(id) {
-            kept.append(Item(id: id, enabled: id.available, pinned: false))
+            kept.append(Item(id: id, enabled: Self.starter.contains(id), pinned: false))
         }
         var layout = Self(items: kept, catalog: catalog)
         if layout.catalog < 2 {
-            for index in layout.items.indices {
-                let id = layout.items[index].id
-                if (id == .training || id == .sermon) && id.available { layout.items[index].enabled = true }
+            for index in layout.items.indices where layout.items[index].id == .training {
+                layout.items[index].enabled = true
             }
-            layout.catalog = 2
+        }
+        if layout.catalog < 3 {
+            for index in layout.items.indices {
+                if layout.items[index].id == .notes { layout.items[index].enabled = true }
+                if layout.items[index].id == .sermon {
+                    layout.items[index].enabled = false
+                    layout.items[index].pinned = false
+                }
+            }
+            layout.catalog = 3
         }
         return layout
     }
@@ -765,7 +774,8 @@ enum ModuleBridge {
             let count = data.sermons.filter { $0.stage != .delivered }.count
             return count == 0 ? "No sermons in progress" : "\(count) in progress"
         case .notes:
-            return "Not in this version"
+            let count = data.inbox.filter { !$0.archived && ($0.kind == .note || $0.kind == .idea) }.count
+            return count == 0 ? "Nothing saved" : "\(count) saved"
         }
     }
 }

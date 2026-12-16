@@ -14,15 +14,15 @@ extension ModuleID {
 
 struct WorkspaceHome: View {
     @Environment(Workspace.self) private var workspace
+    @Environment(\.records) private var data
     @Environment(\.dynamicTypeSize) private var size
     @State private var showModuleSettings = false
-    @State private var pending: ModuleID?
+    @State private var creatingWorkspace = false
 
     var body: some View {
         let _ = workspace.now
-        let hubs = ModuleStore.load().items.compactMap { item -> ModuleID? in
-            item.id.available ? (item.enabled ? item.id : nil) : item.id
-        }
+        let modules = ModuleStore.load().items.compactMap { $0.enabled ? $0.id : nil }
+        let folders = data.hubs.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: size.isAccessibilitySize ? 1 : 2)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -32,7 +32,16 @@ struct WorkspaceHome: View {
                         .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(hubs) { id in hubLink(id) }
+                    ForEach(modules) { id in
+                        NavigationLink { ModuleScreen(id: id) } label: { hubCard(id) }
+                            .accessibilityIdentifier("openModule \(id.rawValue)")
+                            .buttonStyle(.plain)
+                    }
+                    ForEach(folders) { hub in
+                        NavigationLink { CustomWorkspaceHome(hub: hub) } label: { folderCard(hub) }
+                            .accessibilityIdentifier("openWorkspace \(hub.name)")
+                            .buttonStyle(.plain)
+                    }
                 }
             }
             .padding(.horizontal, 20)
@@ -44,12 +53,12 @@ struct WorkspaceHome: View {
         .toolbar(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .navigationDestination(isPresented: $showModuleSettings) { ModuleSettings() }
-        .alert("Not in this version", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(pending.map { "\($0.title) is not part of Command yet." } ?? "")
+        .sheet(isPresented: $creatingWorkspace) {
+            NavigationStack { CustomWorkspaceEditor(hub: nil) }
         }
     }
+
+    private var sermonOn: Bool { ModuleStore.load().items.first { $0.id == .sermon }?.enabled == true }
 
     private var header: some View {
         HStack(spacing: 10) {
@@ -67,33 +76,60 @@ struct WorkspaceHome: View {
                 Button("Workspace settings", systemImage: "slider.horizontal.3") { showModuleSettings = true }
                     .accessibilityIdentifier("workspaceSettings")
             } label: {
-                Label("More", systemImage: "ellipsis").font(.title3.bold()).foregroundStyle(.primary)
+                Image(systemName: "ellipsis").font(.title3.bold()).foregroundStyle(.primary)
                     .frame(width: 44, height: 44)
                     .background(Color(.secondarySystemBackground), in: Circle())
             }
             .accessibilityIdentifier("workspaceMenu")
-            Button { workspace.editor = .task() } label: {
-                Label("New task", systemImage: "plus").font(.title3.weight(.semibold)).foregroundStyle(.white)
+            .accessibilityLabel("More")
+            Menu {
+                Button("New workspace", systemImage: "square.grid.2x2") { creatingWorkspace = true }
+                    .accessibilityIdentifier("newWorkspace")
+                if !sermonOn {
+                    Button("Add Sermon Studio", systemImage: "book.closed.fill") { addSermon() }
+                        .accessibilityIdentifier("addSermonStudio")
+                }
+                Button("New task", systemImage: "checkmark.circle") { workspace.editor = .task() }
+            } label: {
+                Image(systemName: "plus").font(.title3.weight(.semibold)).foregroundStyle(.white)
                     .frame(width: 44, height: 44)
                     .background(Color.command, in: Circle())
             }
+            .accessibilityLabel("Add")
         }
-        .labelStyle(.iconOnly)
         .padding(.horizontal, 20)
         .padding(.bottom, 8)
         .background(Color(.systemGroupedBackground))
     }
 
-    @ViewBuilder private func hubLink(_ id: ModuleID) -> some View {
-        if id.available {
-            NavigationLink { ModuleScreen(id: id) } label: { hubCard(id) }
-                .accessibilityIdentifier("openModule \(id.rawValue)")
-                .buttonStyle(.plain)
-        } else {
-            Button { pending = id } label: { hubCard(id) }
-                .buttonStyle(.plain)
-                .accessibilityHint("Not in this version")
+    private func addSermon() {
+        ModuleStore.save(ModuleStore.load().setting(.sermon, enabled: true, pinned: false))
+        workspace.now = .now
+    }
+
+    private func folderCard(_ hub: CustomWorkspace) -> some View {
+        let tint = Color.palette[hub.colorIndex % Color.palette.count]
+        let names = ["Title"] + hub.fields.map(\.name)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top) {
+                Image(systemName: hub.symbol)
+                    .font(.body.weight(.semibold)).foregroundStyle(tint)
+                    .frame(width: 40, height: 40)
+                    .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+                    .padding(.top, 4)
+            }
+            Text(hub.name).font(.headline).foregroundStyle(.primary)
+            Text(names.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 156, alignment: .topLeading)
+        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.primary.opacity(0.06)))
+        .accessibilityElement(children: .combine)
     }
 
     private func hubCard(_ id: ModuleID) -> some View {
@@ -128,14 +164,16 @@ struct ModuleScreen: View {
         case .routines: RoutineList()
         case .training: TrainingHome()
         case .sermon: SermonStudio()
-        case .notes: EmptyView()
+        case .notes: NotesHome()
         }
     }
 }
 
 struct ModuleSettings: View {
     @Environment(Workspace.self) private var workspace
+    @Environment(\.records) private var data
     @State private var layout = ModuleStore.load()
+    @State private var showCreator = false
 
     var body: some View {
         let available = layout.items.filter { $0.id.available }
@@ -168,20 +206,24 @@ struct ModuleSettings: View {
                     store()
                 }
             } header: { Text("Modules") } footer: {
-                Text("Pins also appear on Today and Review. Reorder the modules with Edit.")
+                Text("A new workspace starts with Projects, Training, Goals, Routines, and Notes & Ideas. Sermon Studio stays off until you add it. Pins also appear on Today and Review.")
             }
             Section {
-                ForEach(ModuleID.allCases.filter { !$0.available }) { id in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(id.title)
-                        Text("Not in this version").font(.caption).foregroundStyle(.secondary)
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(id.title), not in this version")
+                Button("New workspace", systemImage: "plus") { showCreator = true }
+                    .accessibilityIdentifier("newWorkspaceFromSettings")
+                if data.hubs.isEmpty {
+                    Text("A workspace you create uses the fields you choose.").font(.subheadline).foregroundStyle(.secondary)
                 }
-            } footer: {
-                Text("Notes & Ideas stays off until it is part of Command.")
-            }
+                ForEach(data.hubs) { hub in
+                    NavigationLink(hub.name) { CustomWorkspaceEditor(hub: hub) }
+                }
+                .onDelete { offsets in
+                    for index in offsets { deleteFolder(data.hubs[index]) }
+                }
+            } header: { Text("Your folders") }
+        }
+        .sheet(isPresented: $showCreator) {
+            NavigationStack { CustomWorkspaceEditor(hub: nil) }
         }
         .commandScreen()
         .navigationTitle("Workspace settings")
@@ -192,6 +234,12 @@ struct ModuleSettings: View {
     private func store() {
         ModuleStore.save(layout)
         workspace.now = .now
+    }
+
+    private func deleteFolder(_ hub: CustomWorkspace) {
+        for entry in data.entries where entry.workspaceID == hub.id { workspace.context.delete(entry) }
+        workspace.context.delete(hub)
+        workspace.save()
     }
 }
 
@@ -1305,5 +1353,323 @@ private struct DeliveryFields: View {
             workspace.placeOnPlan(sermon, delivery: delivery)
         }
         .disabled(delivery.blockID != nil)
+    }
+}
+
+struct NotesHome: View {
+    @Environment(\.records) private var data
+    @Environment(Workspace.self) private var workspace
+    @State private var search = ""
+    @State private var creating = false
+
+    var body: some View {
+        let notes = data.inbox.filter { item in
+            !item.archived && (item.kind == .note || item.kind == .idea)
+                && (search.isEmpty || item.text.localizedCaseInsensitiveContains(search))
+        }
+        List {
+            if notes.isEmpty {
+                ContentUnavailableView("No notes yet", systemImage: "lightbulb",
+                                       description: Text("Notes and ideas you capture show up here. File one when you know what it should become."))
+            }
+            ForEach(notes) { item in
+                Button { workspace.editor = .inbox(item) } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.text).font(.body.weight(.medium)).foregroundStyle(.primary).multilineTextAlignment(.leading)
+                        Text(item.kind.name).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Organize")
+                .swipeActions {
+                    Button("Delete", role: .destructive) { workspace.remove(item) }
+                }
+            }
+        }
+        .commandScreen()
+        .navigationTitle("Notes & Ideas")
+        .searchable(text: $search, prompt: "Notes and ideas")
+        .toolbar {
+            Button("New note", systemImage: "plus") { creating = true }
+                .accessibilityIdentifier("newNote")
+        }
+        .sheet(isPresented: $creating) {
+            NavigationStack { NoteDraft() }
+        }
+    }
+}
+
+private struct NoteDraft: View {
+    @Environment(Workspace.self) private var workspace
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+
+    var body: some View {
+        Form {
+            TextField("What's on your mind?", text: $text, axis: .vertical)
+                .lineLimit(2...8)
+                .accessibilityIdentifier("noteText")
+        }
+        .navigationTitle("New note")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { EditActions(disabled: text.trimmed.isEmpty, save: save) }
+    }
+
+    private func save() {
+        workspace.context.insert(InboxItem(text.trimmed, kind: .note))
+        workspace.save()
+        dismiss()
+    }
+}
+
+struct CustomWorkspaceHome: View {
+    @Environment(\.records) private var data
+    @Environment(Workspace.self) private var workspace
+    let hub: CustomWorkspace
+    @State private var editing = false
+    @State private var creating = false
+
+    var body: some View {
+        let rows = data.entries.filter { $0.workspaceID == hub.id }
+        List {
+            if rows.isEmpty {
+                ContentUnavailableView("Nothing here yet", systemImage: hub.symbol,
+                                       description: Text(fieldLine))
+            }
+            ForEach(rows) { entry in
+                NavigationLink {
+                    CustomEntryEditor(hub: hub, entry: entry)
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(entry.title).font(.body.weight(.medium))
+                        if let detail = preview(entry) {
+                            Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("openEntry \(entry.title)")
+            }
+            .onDelete { offsets in
+                for index in offsets { workspace.remove(rows[index]) }
+            }
+        }
+        .commandScreen()
+        .navigationTitle(hub.name)
+        .toolbar {
+            Button("Edit folder", systemImage: "slider.horizontal.3") { editing = true }
+                .accessibilityIdentifier("editWorkspace")
+            Button("New entry", systemImage: "plus") { creating = true }
+                .accessibilityIdentifier("newEntry")
+        }
+        .sheet(isPresented: $editing) {
+            NavigationStack { CustomWorkspaceEditor(hub: hub) }
+        }
+        .sheet(isPresented: $creating) {
+            NavigationStack { CustomEntryEditor(hub: hub, entry: nil) }
+        }
+    }
+
+    private var fieldLine: String {
+        let names = (["Title"] + hub.fields.map(\.name)).joined(separator: ", ")
+        return "Each entry uses \(names)."
+    }
+
+    private func preview(_ entry: CustomEntry) -> String? {
+        let parts = hub.fields.compactMap { field -> String? in
+            let text = entry.values.first { $0.field == field.id }?.text.trimmed ?? ""
+            return text.isEmpty ? nil : text
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
+private struct CustomWorkspaceEditor: View {
+    @Environment(Workspace.self) private var workspace
+    @Environment(\.records) private var data
+    @Environment(\.dismiss) private var dismiss
+    let hub: CustomWorkspace?
+    @State private var name = ""
+    @State private var symbol = "square.grid.2x2.fill"
+    @State private var colorIndex = 1
+    @State private var fields: [CustomField] = []
+    @State private var loaded = false
+    private let symbols = ["square.grid.2x2.fill", "folder.fill", "book.closed.fill", "lightbulb.fill", "heart.fill", "star.fill", "pencil", "house.fill", "music.note", "figure.run"]
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Name", text: $name).accessibilityIdentifier("workspaceName")
+            } footer: {
+                Text("Every entry has a title. Add the other fields you want, such as Scripture.")
+            }
+            Section("Icon") {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5), spacing: 12) {
+                    ForEach(symbols, id: \.self) { item in
+                        Button { symbol = item } label: {
+                            Image(systemName: item)
+                                .font(.body.weight(.semibold))
+                                .frame(width: 40, height: 40)
+                                .foregroundStyle(symbol == item ? Color.white : Color.palette[colorIndex % Color.palette.count])
+                                .background(symbol == item ? Color.palette[colorIndex % Color.palette.count] : Color.palette[colorIndex % Color.palette.count].opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(item)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            Section("Color") {
+                HStack(spacing: 10) {
+                    ForEach(Color.palette.indices, id: \.self) { index in
+                        Button { colorIndex = index } label: {
+                            Circle().fill(Color.palette[index]).frame(width: 28, height: 28)
+                                .overlay(Circle().strokeBorder(Color.primary, lineWidth: colorIndex == index ? 2 : 0))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Color \(index + 1)")
+                    }
+                }
+            }
+            Section {
+                ForEach($fields) { $field in
+                    HStack {
+                        TextField("Field name", text: $field.name)
+                            .accessibilityIdentifier("fieldName \(fields.firstIndex(where: { $0.id == field.id }) ?? 0)")
+                        Picker("Kind", selection: $field.kind) {
+                            ForEach(CustomFieldKind.allCases, id: \.self) { Text($0.name).tag($0) }
+                        }
+                        .labelsHidden()
+                    }
+                }
+                .onDelete { fields.remove(atOffsets: $0) }
+                Button("Add field", systemImage: "plus") { fields.append(CustomField(name: "")) }
+                    .accessibilityIdentifier("addWorkspaceField")
+            } header: { Text("Fields") }
+            if hub != nil {
+                Section {
+                    DeleteAction(title: "Delete workspace") {
+                        if let hub { delete(hub) }
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .navigationTitle(hub == nil ? "New workspace" : "Edit workspace")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { EditActions(disabled: name.trimmed.isEmpty, save: save) }
+        .onAppear {
+            guard !loaded else { return }
+            loaded = true
+            guard let hub else { return }
+            name = hub.name
+            symbol = hub.symbol
+            colorIndex = hub.colorIndex
+            fields = hub.fields
+        }
+    }
+
+    private func save() {
+        let kept = fields.filter { !$0.name.trimmed.isEmpty }
+        if let hub {
+            hub.name = name.trimmed
+            hub.symbol = symbol
+            hub.colorIndex = colorIndex
+            hub.fields = kept
+        } else {
+            workspace.context.insert(CustomWorkspace(name.trimmed, symbol: symbol, colorIndex: colorIndex, fields: kept))
+        }
+        workspace.save()
+        dismiss()
+    }
+
+    private func delete(_ hub: CustomWorkspace) {
+        for entry in data.entries where entry.workspaceID == hub.id { workspace.context.delete(entry) }
+        workspace.context.delete(hub)
+        workspace.save()
+    }
+}
+
+private struct CustomEntryEditor: View {
+    @Environment(Workspace.self) private var workspace
+    @Environment(\.dismiss) private var dismiss
+    let hub: CustomWorkspace
+    let entry: CustomEntry?
+    @State private var title = ""
+    @State private var values: [CustomValue] = []
+    @State private var loaded = false
+
+    var body: some View {
+        Form {
+            TextField("Title", text: $title).accessibilityIdentifier("entryTitle")
+            ForEach(hub.fields) { field in
+                fieldControl(field)
+            }
+            if entry != nil {
+                Section {
+                    Button("Delete", role: .destructive) {
+                        if let entry { workspace.remove(entry, close: true) }
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .navigationTitle(entry == nil ? "New entry" : "Edit entry")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { EditActions(disabled: title.trimmed.isEmpty, save: save) }
+        .onAppear {
+            guard !loaded else { return }
+            loaded = true
+            guard let entry else { return }
+            title = entry.title
+            values = entry.values
+        }
+    }
+
+    @ViewBuilder private func fieldControl(_ field: CustomField) -> some View {
+        switch field.kind {
+        case .text:
+            TextField(field.name, text: text(for: field)).accessibilityIdentifier("entryField \(field.name)")
+        case .note:
+            TextField(field.name, text: text(for: field), axis: .vertical).lineLimit(2...6)
+                .accessibilityIdentifier("entryField \(field.name)")
+        case .number:
+            TextField(field.name, text: text(for: field)).keyboardType(.decimalPad)
+                .accessibilityIdentifier("entryField \(field.name)")
+        case .date:
+            DatePicker(field.name, selection: date(for: field), displayedComponents: .date)
+                .accessibilityIdentifier("entryField \(field.name)")
+        }
+    }
+
+    private func text(for field: CustomField) -> Binding<String> {
+        Binding {
+            values.first { $0.field == field.id }?.text ?? ""
+        } set: { new in
+            if let index = values.firstIndex(where: { $0.field == field.id }) { values[index].text = new }
+            else { values.append(CustomValue(field: field.id, text: new)) }
+        }
+    }
+
+    private func date(for field: CustomField) -> Binding<Date> {
+        Binding {
+            let raw = values.first { $0.field == field.id }?.text ?? ""
+            return ISO8601DateFormatter().date(from: raw) ?? Date()
+        } set: { new in
+            let text = ISO8601DateFormatter().string(from: new)
+            if let index = values.firstIndex(where: { $0.field == field.id }) { values[index].text = text }
+            else { values.append(CustomValue(field: field.id, text: text)) }
+        }
+    }
+
+    private func save() {
+        if let entry {
+            entry.title = title.trimmed
+            entry.values = values
+        } else {
+            workspace.context.insert(CustomEntry(workspaceID: hub.id, title: title.trimmed, values: values))
+        }
+        workspace.save()
+        dismiss()
     }
 }

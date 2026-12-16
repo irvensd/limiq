@@ -431,3 +431,72 @@ enum SermonStage: String, Codable, CaseIterable {
         self.date = date
     }
 }
+
+enum CustomFieldKind: String, Codable, CaseIterable {
+    case text, note, number, date
+    var name: String {
+        switch self {
+        case .text: "Text"
+        case .note: "Long text"
+        case .number: "Number"
+        case .date: "Date"
+        }
+    }
+}
+
+struct CustomField: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var name: String
+    var kind = CustomFieldKind.text
+
+    init(id: UUID = UUID(), name: String, kind: CustomFieldKind = .text) {
+        self.id = id
+        self.name = name
+        self.kind = kind
+    }
+}
+
+struct CustomValue: Codable, Equatable {
+    var field: UUID
+    var text: String
+}
+
+@Model final class CustomWorkspace {
+    var id = UUID()
+    var name: String
+    var symbol: String
+    var colorIndex: Int
+    var fieldsJSON = Data()
+    var created = Date()
+
+    var fields: [CustomField] {
+        get { (try? JSONDecoder().decode([CustomField].self, from: fieldsJSON)) ?? [] }
+        set { fieldsJSON = (try? JSONEncoder().encode(newValue)) ?? Data() }
+    }
+
+    init(_ name: String, symbol: String = "square.grid.2x2.fill", colorIndex: Int = 1, fields: [CustomField] = []) {
+        self.name = name
+        self.symbol = symbol
+        self.colorIndex = colorIndex
+        self.fieldsJSON = (try? JSONEncoder().encode(fields)) ?? Data()
+    }
+}
+
+@Model final class CustomEntry {
+    var id = UUID()
+    var workspaceID: UUID
+    var title: String
+    var valuesJSON = Data()
+    var created = Date()
+
+    var values: [CustomValue] {
+        get { (try? JSONDecoder().decode([CustomValue].self, from: valuesJSON)) ?? [] }
+        set { valuesJSON = (try? JSONEncoder().encode(newValue)) ?? Data() }
+    }
+
+    init(workspaceID: UUID, title: String, values: [CustomValue] = []) {
+        self.workspaceID = workspaceID
+        self.title = title
+        self.valuesJSON = (try? JSONEncoder().encode(values)) ?? Data()
+    }
+}

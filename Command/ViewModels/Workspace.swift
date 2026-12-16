@@ -22,6 +22,8 @@ struct Records {
     var outlines: [OutlineSection] = []
     var research: [ResearchNote] = []
     var deliveries: [SermonDelivery] = []
+    var hubs: [CustomWorkspace] = []
+    var entries: [CustomEntry] = []
     var events: [Commitment] = []
     var now = Date()
 
@@ -496,6 +498,12 @@ struct CommandSnapshot: Codable {
     struct DeliveryRecord: Codable {
         var sermon: UUID; var date: Date; var place: String; var recording: String
     }
+    struct HubRecord: Codable {
+        var source: UUID; var name: String; var symbol: String; var colorIndex: Int; var fields: [CustomField]
+    }
+    struct EntryRecord: Codable {
+        var workspace: UUID; var title: String; var values: [CustomValue]
+    }
     var areas: [Area]; var projects: [ProjectItem]; var goals: [GoalItem]; var tasks: [TaskRecord]; var blocks: [BlockItem]
     var routines: [RoutineItem]; var routineLogs: [RoutineLogItem]; var inbox: [InboxRecord]
     var sessions: [FocusRecord]; var plans: [PlanRecord]
@@ -503,10 +511,12 @@ struct CommandSnapshot: Codable {
     var workoutSets: [SetRecord]; var marks: [MarkRecord]
     var sermons: [SermonRecord]; var scriptures: [ScriptureRecord]; var outlines: [OutlineRecord]
     var research: [ResearchRecord]; var deliveries: [DeliveryRecord]
+    var hubs: [HubRecord]; var entries: [EntryRecord]
 
     enum CodingKeys: String, CodingKey {
         case areas, projects, goals, tasks, blocks, routines, routineLogs, inbox, sessions, plans
         case exercises, programs, workouts, workoutSets, marks, sermons, scriptures, outlines, research, deliveries
+        case hubs, entries
     }
 
     init(_ data: Records) {
@@ -559,6 +569,8 @@ struct CommandSnapshot: Codable {
         outlines = data.outlines.map { OutlineRecord(sermon: $0.sermonID, order: $0.order, heading: $0.heading, body: $0.body) }
         research = data.research.map { ResearchRecord(sermon: $0.sermonID, text: $0.text) }
         deliveries = data.deliveries.map { DeliveryRecord(sermon: $0.sermonID, date: $0.date, place: $0.place, recording: $0.recording) }
+        hubs = data.hubs.map { HubRecord(source: $0.id, name: $0.name, symbol: $0.symbol, colorIndex: $0.colorIndex, fields: $0.fields) }
+        entries = data.entries.map { EntryRecord(workspace: $0.workspaceID, title: $0.title, values: $0.values) }
     }
 
     init(from decoder: Decoder) throws {
@@ -583,6 +595,8 @@ struct CommandSnapshot: Codable {
         outlines = try box.decodeIfPresent([OutlineRecord].self, forKey: .outlines) ?? []
         research = try box.decodeIfPresent([ResearchRecord].self, forKey: .research) ?? []
         deliveries = try box.decodeIfPresent([DeliveryRecord].self, forKey: .deliveries) ?? []
+        hubs = try box.decodeIfPresent([HubRecord].self, forKey: .hubs) ?? []
+        entries = try box.decodeIfPresent([EntryRecord].self, forKey: .entries) ?? []
     }
 
     func encode(to encoder: Encoder) throws {
@@ -607,6 +621,8 @@ struct CommandSnapshot: Codable {
         try box.encode(outlines, forKey: .outlines)
         try box.encode(research, forKey: .research)
         try box.encode(deliveries, forKey: .deliveries)
+        try box.encode(hubs, forKey: .hubs)
+        try box.encode(entries, forKey: .entries)
     }
 
     func insert(into context: ModelContext) {
@@ -765,6 +781,16 @@ struct CommandSnapshot: Codable {
             delivery.place = item.place
             delivery.recording = item.recording
             context.insert(delivery)
+        }
+        var hubsBySource: [UUID: CustomWorkspace] = [:]
+        for item in hubs {
+            let hub = CustomWorkspace(item.name, symbol: item.symbol, colorIndex: item.colorIndex, fields: item.fields)
+            context.insert(hub)
+            hubsBySource[item.source] = hub
+        }
+        for item in entries {
+            guard let hub = hubsBySource[item.workspace] else { continue }
+            context.insert(CustomEntry(workspaceID: hub.id, title: item.title, values: item.values))
         }
     }
 }

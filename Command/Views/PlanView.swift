@@ -82,7 +82,7 @@ struct PlanView: View {
         .navigationDestination(isPresented: Binding(get: { capacityDay != nil }, set: { if !$0 { capacityDay = nil } })) {
             DayCapacityView(day: capacityDay)
         }
-        .sheet(isPresented: $showCalendar) { PlanCalendar() }
+        .sheet(isPresented: $showCalendar) { NavigationStack { IntegrationsView(showsDone: true) } }
     }
 
     private func intro(_ totals: PlanTotals) -> some View {
@@ -336,18 +336,29 @@ private struct PlanEventCard: View {
     @Environment(Workspace.self) private var workspace
     let event: Commitment
     var conflict = false
+    @State private var editing = false
 
     var body: some View {
-        if let block = event.block {
-            Button { workspace.editor = .block(block, day: block.start) } label: { row }
-                .buttonStyle(.plain)
-        } else {
-            row
+        Group {
+            if let block = event.block {
+                Button { workspace.editor = .block(block, day: block.start) } label: { row }
+                    .buttonStyle(.plain)
+            } else if canEdit {
+                Button { editing = true } label: { row }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("editEvent \(event.id)")
+            } else {
+                row
+            }
         }
+        .sheet(isPresented: $editing) { NavigationStack { CalendarEventEditor(event: event) } }
     }
+
+    private var canEdit: Bool { event.writable && !event.busy && !(event.externalID ?? "").isEmpty }
 
     private var tint: Color {
         if event.protected { return .indigo }
+        if let hex = event.colorHex, let color = Color(hex: hex) { return color }
         return event.block?.area?.tint ?? .command
     }
 
@@ -410,39 +421,50 @@ private extension View {
     }
 }
 
-private struct PlanCalendar: View {
+struct CalendarEventEditor: View {
     @Environment(Workspace.self) private var workspace
     @Environment(\.dismiss) private var dismiss
+    let event: Commitment
+    @State private var title: String
+    @State private var start: Date
+    @State private var end: Date
+    @State private var confirm = false
+
+    init(event: Commitment) {
+        self.event = event
+        _title = State(initialValue: event.busy ? "" : event.title)
+        _start = State(initialValue: event.start)
+        _end = State(initialValue: event.end)
+    }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    CalendarControl()
-                } footer: {
-                    Text("Command reads the calendars you choose. It does not add or change events.")
-                }
-                if workspace.calendar.enabled && !workspace.calendar.denied {
-                    Section("Calendars") {
-                        if workspace.calendar.calendars.isEmpty {
-                            Text("No calendars are available.").foregroundStyle(.secondary)
-                        }
-                        ForEach(workspace.calendar.calendars, id: \.id) { calendar in
-                            Toggle(calendar.title, isOn: Binding(get: {
-                                workspace.calendar.selectedIDs.isEmpty || workspace.calendar.selectedIDs.contains(calendar.id)
-                            }, set: { included in
-                                var ids = workspace.calendar.selectedIDs
-                                if ids.isEmpty { ids = workspace.calendar.calendars.map(\.id) }
-                                if included { if !ids.contains(calendar.id) { ids.append(calendar.id) } }
-                                else { ids.removeAll { $0 == calendar.id } }
-                                workspace.calendar.selectedIDs = ids
-                            }))
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Calendar")
-            .toolbar { Button("Done") { dismiss() } }
+        Form {
+            TextField("Title", text: $title)
+            DatePicker("Starts", selection: $start)
+            DatePicker("Ends", selection: $end)
+            if end <= start { Text("End must be after start.").foregroundStyle(.red) }
+        }
+        .navigationTitle("Calendar event")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            Button("Cancel") { dismiss() }
+            Button("Update") { confirm = true }
+                .disabled(title.trimmed.isEmpty || end <= start)
+        }
+        .confirmationDialog("Update this calendar event?", isPresented: $confirm, titleVisibility: .visible) {
+            Button("Update the calendar event") { save() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This changes the event on its calendar.")
+        }
+    }
+
+    private func save() {
+        do {
+            try workspace.calendar.update(identifier: event.externalID ?? "", title: title.trimmed, start: start, end: end, confirmed: true)
+            dismiss()
+        } catch {
+            workspace.error = error.localizedDescription
         }
     }
 }
@@ -451,12 +473,19 @@ struct TimelineRow: View {
     @Environment(Workspace.self) private var workspace
     let event: Commitment
     var conflict = false
+    @State private var editing = false
+    private var canEdit: Bool { event.block == nil && event.writable && !event.busy && !(event.externalID ?? "").isEmpty }
     var body: some View {
-        if let block = event.block {
-            Button { workspace.editor = .block(block, day: block.start) } label: { row }
-                .buttonStyle(.plain)
-                .swipeActions { Button("Delete", role: .destructive) { workspace.remove(block) } }
-        } else { row }
+        Group {
+            if let block = event.block {
+                Button { workspace.editor = .block(block, day: block.start) } label: { row }
+                    .buttonStyle(.plain)
+                    .swipeActions { Button("Delete", role: .destructive) { workspace.remove(block) } }
+            } else if canEdit {
+                Button { editing = true } label: { row }.buttonStyle(.plain)
+            } else { row }
+        }
+        .sheet(isPresented: $editing) { NavigationStack { CalendarEventEditor(event: event) } }
     }
     private var row: some View {
         HStack(spacing: 14) {
@@ -469,7 +498,7 @@ struct TimelineRow: View {
             }
             .font(.footnote).monospacedDigit().frame(minWidth: 68, alignment: .trailing)
             .fixedSize(horizontal: true, vertical: false)
-            Capsule().fill(event.block?.area?.tint ?? Color.command).frame(width: 3)
+            Capsule().fill(event.colorHex.flatMap(Color.init(hex:)) ?? event.block?.area?.tint ?? Color.command).frame(width: 3)
             VStack(alignment: .leading, spacing: 5) {
                 Text(event.title).fontWeight(.medium).multilineTextAlignment(.leading)
                 Text(event.protected ? "Protected time" : (event.block == nil ? "Calendar event" : (event.block?.area?.name ?? "Time block")))

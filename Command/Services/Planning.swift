@@ -122,6 +122,11 @@ struct Commitment: Identifiable {
     var block: ScheduleBlock?
     var allDay = false
     var protected = false
+    var calendarID: String?
+    var colorHex: String?
+    var externalID: String?
+    var writable = false
+    var busy = false
 
     static func local(_ block: ScheduleBlock) -> Self {
         Self(id: block.id.uuidString, title: block.title, start: block.start, end: block.end,
@@ -854,10 +859,10 @@ struct SearchHit: Identifiable, Equatable {
 /// Rows for commitments Today is not already showing. A module adds a `TodaySource`.
 enum LifeEngine {
     static let limit = 8
-    private static let sources: [any TodaySource] = [TaskSource(), TrainingSource(), FolderSource(), ProgressSource()]
+    private static let sources: [any TodaySource] = [TaskSource(), TrainingSource(), FolderSource(), ProgressSource(), HealthSource()]
 
-    static func items(_ data: Records, moments: [EntryMoment], shared: Set<UUID>, announced: [String] = []) -> [LifeItem] {
-        let input = LifeInput(data: data, moments: moments, shared: shared, announced: announced)
+    static func items(_ data: Records, moments: [EntryMoment], shared: Set<UUID>, announced: [String] = [], activity: [ImportedWorkout] = []) -> [LifeItem] {
+        let input = LifeInput(data: data, moments: moments, shared: shared, announced: announced, activity: activity)
         let rows = sources.flatMap { $0.items(input) }
         return Array(rows.sorted(by: ordered).prefix(limit))
     }
@@ -881,15 +886,17 @@ final class LifeInput {
     let moments: [EntryMoment]
     let shared: Set<UUID>
     let announced: [String]
+    let activity: [ImportedWorkout]
     let brief: Briefing
     private var titles = Set<String>()
     private var keys = Set<String>()
 
-    init(data: Records, moments: [EntryMoment], shared: Set<UUID>, announced: [String]) {
+    init(data: Records, moments: [EntryMoment], shared: Set<UUID>, announced: [String], activity: [ImportedWorkout] = []) {
         self.data = data
         self.moments = moments
         self.shared = shared
         self.announced = announced
+        self.activity = activity
         brief = Briefing(data)
         for task in brief.priorities {
             titles.insert(normalized(task.title))
@@ -1022,6 +1029,21 @@ private struct ProgressSource: TodaySource {
         let key = "progress-training"
         guard input.claim(key: key, title: "Training logged") else { return [] }
         return [LifeItem(id: key, role: .progress, title: "Training logged", detail: "\(Int(volume.rounded())) lifted", symbol: LifeRole.progress.symbol, when: nil, target: .training)]
+    }
+}
+
+private struct HealthSource: TodaySource {
+    func items(_ input: LifeInput) -> [LifeItem] {
+        HealthMath.deduped(input.activity).compactMap { workout in
+            guard workout.start.day == input.data.now.day else { return nil }
+            let title = workout.title.trimmed
+            guard !title.isEmpty else { return nil }
+            let key = "health-\(workout.id)"
+            guard input.claim(key: key, title: title) else { return nil }
+            let minutes = max(1, Int(workout.end.timeIntervalSince(workout.start) / 60))
+            let detail = workout.source.isEmpty ? Metrics.duration(minutes) : "\(workout.source) · \(Metrics.duration(minutes))"
+            return LifeItem(id: key, role: .progress, title: title, detail: detail, symbol: "figure.run", when: workout.start, target: .training)
+        }
     }
 }
 

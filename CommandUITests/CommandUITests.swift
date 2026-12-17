@@ -345,7 +345,13 @@ import XCTest
     func testSettingsCalendarAndDemonstrationData() {
         create("My real task")
         app.buttons["settings"].tap()
+        app.buttons["integrations"].tap()
         XCTAssertTrue(app.buttons["calendarConnect"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["healthStatus"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["0 steps"].exists)
+        XCTAssertFalse(app.buttons["People"].exists)
+        XCTAssertFalse(app.buttons["Money"].exists)
+        app.navigationBars["Integrations"].buttons.firstMatch.tap()
         let load = app.buttons["loadExamples"]
         if !load.waitForExistence(timeout: 2) { app.swipeUp() }
         XCTAssertTrue(load.waitForExistence(timeout: 5))
@@ -422,5 +428,75 @@ import XCTest
         relaunch()
         XCTAssertTrue(app.staticTexts["Rent"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["Also today"].exists)
+    }
+
+    func testCalendarSelectionAndBusyPrivacy() {
+        app.launchEnvironment["COMMAND_CALENDAR_SAMPLE"] = "1"
+        relaunch()
+        app.tabBars.buttons["Plan"].tap()
+        XCTAssertTrue(app.staticTexts["Preview meeting"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Home dinner"].exists)
+        app.tabBars.buttons["Today"].tap()
+        app.buttons["settings"].tap()
+        app.buttons["integrations"].tap()
+        let home = app.switches["calendar.preview-home"]
+        XCTAssertTrue(home.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.switches["calendar.preview-work"].exists)
+        home.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        let busy = app.switches["busy.preview-work"]
+        XCTAssertTrue(busy.waitForExistence(timeout: 5))
+        busy.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        app.navigationBars["Integrations"].buttons.firstMatch.tap()
+        app.buttons["Done"].tap()
+        app.tabBars.buttons["Plan"].tap()
+        XCTAssertTrue(app.staticTexts["Busy"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["Preview meeting"].exists)
+        XCTAssertFalse(app.staticTexts["Home dinner"].exists)
+    }
+
+    func testHealthSampleReachesTodayTrainingAndReview() {
+        app.launchEnvironment["COMMAND_HEALTH_SAMPLE"] = "1"
+        relaunch()
+        XCTAssertTrue(app.staticTexts["Also today"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Running"].exists)
+        XCTAssertFalse(app.staticTexts["0 steps"].exists)
+        app.buttons["settings"].tap()
+        app.buttons["integrations"].tap()
+        let steps = app.descendants(matching: .any)["health.steps"]
+        XCTAssertTrue(steps.waitForExistence(timeout: 5))
+        XCTAssertTrue(steps.label.contains("1234") || steps.label.contains("1,234") || steps.label.contains("1.234"))
+        XCTAssertFalse(app.staticTexts["Resting heart rate"].exists)
+        let status = app.staticTexts["healthStatus"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertFalse(status.label.localizedLowercase.contains("granted"))
+        app.navigationBars["Integrations"].buttons.firstMatch.tap()
+        app.buttons["Done"].tap()
+        app.tabBars.buttons["Workspace"].tap()
+        let training = app.buttons["openModule training"]
+        XCTAssertTrue(training.waitForExistence(timeout: 8))
+        training.tap()
+        XCTAssertTrue(app.staticTexts["Apple Health"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Sample")).firstMatch.waitForExistence(timeout: 5))
+        app.buttons["newProgram"].tap()
+        let name = app.textFields["programTitle"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Running")
+        dismissKeyboard()
+        for day in ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] {
+            let toggle = app.switches[day]
+            if !toggle.exists { app.swipeUp() }
+            if toggle.exists { turnOn(toggle) }
+        }
+        app.buttons["save"].tap()
+        let match = app.buttons["match sample-run"]
+        XCTAssertTrue(match.waitForExistence(timeout: 8))
+        match.tap()
+        app.buttons["Match to Running"].tap()
+        XCTAssertTrue(app.staticTexts["Matched to Running"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Review"].tap()
+        let recorded = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Apple Health workouts")).firstMatch
+        for _ in 0..<3 where !recorded.exists { app.swipeUp() }
+        XCTAssertTrue(recorded.waitForExistence(timeout: 8))
     }
 }

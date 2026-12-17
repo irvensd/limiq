@@ -937,6 +937,167 @@ final class PlanningTests: XCTestCase {
         XCTAssertTrue(ModuleContract.all.first { $0.id == "health" }?.owns.contains("No records yet") == true)
     }
 
+    func testCalendarMappingKeepsRecurringOccurrencesAndDropsCanceledDuplicates() {
+        let start = now
+        var first = sampleEvent("series-1", title: "Standup", start: start, calendar: "work")
+        first.seriesID = "series"
+        var second = sampleEvent("series-2", title: "Standup", start: start.addingTimeInterval(86400), calendar: "work")
+        second.seriesID = "series"
+        let rows = CalendarBridge.visible(events: [
+            first, second, first,
+            sampleEvent("holiday", title: "Holiday", start: start, calendar: "home", allDay: true, writable: false),
+            sampleEvent("gone", title: "Canceled", start: start, calendar: "work", canceled: true)
+        ], blocks: [], busyCalendarIDs: [], exportedIDs: [])
+        XCTAssertEqual(rows.map(\.id), ["holiday", "series-1", "series-2"])
+        XCTAssertEqual(rows.first { $0.allDay }?.title, "Holiday")
+        XCTAssertFalse(rows.contains { $0.title == "Canceled" })
+    }
+
+    func testCalendarDropsExportedEventsAndMatchingBlocks() {
+        let start = now
+        let exported = sampleEvent("exported", title: "Dentist", start: start, calendar: "work")
+        let named = sampleEvent("named", title: "Dentist", start: start.addingTimeInterval(30), calendar: "work")
+        let other = sampleEvent("other", title: "Lunch", start: start.addingTimeInterval(7200), calendar: "exchange")
+        let rows = CalendarBridge.visible(
+            events: [exported, named, other],
+            blocks: [LocalBlockStamp(title: "Dentist", start: start)],
+            busyCalendarIDs: [],
+            exportedIDs: [exported.occurrenceID]
+        )
+        XCTAssertEqual(rows.map(\.id), ["other"])
+        let block = ScheduleBlock("Dentist", start: start, end: start.addingTimeInterval(3600))
+        let data = Records(blocks: [block], events: [Commitment(id: "cal", title: "Dentist", start: start, end: start.addingTimeInterval(3600))], now: start)
+        XCTAssertEqual(data.schedule.count, 1)
+        XCTAssertNotNil(data.schedule[0].block)
+    }
+
+    func testBusyModeHidesTheTitleAndStillCountsAConflict() {
+        let start = now.day.at(10)
+        let rows = CalendarBridge.visible(events: [
+            sampleEvent("secret", title: "Private review", start: start, calendar: "personal")
+        ], blocks: [], busyCalendarIDs: ["personal"], exportedIDs: [])
+        XCTAssertEqual(rows.map(\.title), ["Busy"])
+        XCTAssertTrue(rows[0].busy)
+        XCTAssertFalse(rows[0].writable)
+        XCTAssertEqual(rows[0].start, start)
+        let other = Commitment(id: "deep", title: "Deep work", start: start, end: start.addingTimeInterval(3600), calendarID: "icloud")
+        XCTAssertEqual(Capacity.overlapCount(rows + [other]), 1)
+        let holiday = sampleEvent("holiday", title: "Holiday", start: start, calendar: "google", allDay: true)
+        let allDay = CalendarBridge.visible(events: [holiday], blocks: [], busyCalendarIDs: [], exportedIDs: [])
+        XCTAssertEqual(Capacity.overlapCount(rows + allDay), 0)
+    }
+
+    func testDisconnectedCalendarProducesNoCommitments() {
+        let event = sampleEvent("one", title: "One", start: now, calendar: "work")
+        XCTAssertTrue(CalendarBridge.commitments(readable: false, events: [event], blocks: [], busyCalendarIDs: [], exportedIDs: []).isEmpty)
+        XCTAssertEqual(CalendarBridge.commitments(readable: true, events: [event], blocks: [], busyCalendarIDs: [], exportedIDs: []).count, 1)
+        XCTAssertFalse(CalendarWrite.allowed(connected: true, denied: false, confirmed: false, writable: true))
+        XCTAssertFalse(CalendarWrite.allowed(connected: false, denied: false, confirmed: true, writable: true))
+        XCTAssertFalse(CalendarWrite.allowed(connected: true, denied: true, confirmed: true, writable: true))
+        XCTAssertFalse(CalendarWrite.allowed(connected: true, denied: false, confirmed: true, writable: false))
+        XCTAssertTrue(CalendarWrite.allowed(connected: true, denied: false, confirmed: true, writable: true))
+    }
+
+    func testSleepOverlapMergesAndMissingTotalsStayNil() {
+        let start = now
+        let merged = HealthMath.sleepMinutes([
+            HealthInterval(start: start, end: start.addingTimeInterval(3600)),
+            HealthInterval(start: start.addingTimeInterval(1800), end: start.addingTimeInterval(7200)),
+            HealthInterval(start: start.addingTimeInterval(8000), end: start.addingTimeInterval(9800))
+        ])
+        XCTAssertEqual(merged ?? -1, 150, accuracy: 0.01)
+        XCTAssertNil(HealthMath.sleepMinutes([]))
+        XCTAssertNil(HealthMath.sleepMinutes([HealthInterval(start: start, end: start)]))
+        XCTAssertFalse(HealthMath.counts(.inBed))
+        XCTAssertFalse(HealthMath.counts(.awake))
+        XCTAssertTrue(HealthMath.counts(.asleep))
+        XCTAssertTrue(HealthMath.counts(.core))
+        XCTAssertTrue(HealthMath.counts(.deep))
+        XCTAssertTrue(HealthMath.counts(.rem))
+        XCTAssertNil(HealthMath.total([]))
+        XCTAssertEqual(HealthMath.total([0]), 0)
+        XCTAssertTrue(HealthReading().lines.isEmpty)
+        var reading = HealthReading()
+        reading.steps = 0
+        XCTAssertEqual(reading.lines.map(\.id), ["steps"])
+        XCTAssertFalse(reading.lines.contains { $0.name == "Sleep" })
+    }
+
+    func testWorkoutMatchingAndDuplicatesDoNotInventSets() {
+        let id = UUID()
+        let other = UUID()
+        let workout = ImportedWorkout(id: "hk-1", title: "Squat day", source: "Apple Watch", start: now, end: now.addingTimeInterval(3600))
+        let copy = ImportedWorkout(id: "hk-2", title: "Squat day", source: "iPhone", start: now.addingTimeInterval(20), end: now.addingTimeInterval(3600))
+        XCTAssertEqual(HealthMath.deduped([workout, workout, copy]).map(\.id), ["hk-1"])
+        let planned = PlannedSession(id: id, name: "Squat day", start: now.addingTimeInterval(600))
+        let same = PlannedSession(id: other, name: "Squat day", start: now.addingTimeInterval(1200))
+        XCTAssertEqual(WorkoutMatch.decide(workout, planned: [planned], confirmed: [:], separate: [], known: []), .planned(id))
+        XCTAssertEqual(WorkoutMatch.decide(workout, planned: [planned, same], confirmed: [:], separate: [], known: []), .choose([id, other].sorted { $0.uuidString < $1.uuidString }))
+        XCTAssertEqual(WorkoutMatch.decide(workout, planned: [planned], confirmed: [workout.id: id], separate: [], known: []), .linked(id))
+        XCTAssertEqual(WorkoutMatch.decide(workout, planned: [planned], confirmed: [:], separate: [], known: [workout.id]), .duplicate)
+        XCTAssertEqual(WorkoutMatch.decide(workout, planned: [planned], confirmed: [:], separate: [workout.id], known: []), .separate)
+        XCTAssertEqual(WorkoutMatch.decide(workout, planned: [PlannedSession(id: other, name: "Run", start: now)], confirmed: [:], separate: [], known: []), .separate)
+    }
+
+    func testWeeklyActivityAndDashboardOmitMissingData() {
+        let calendar = Calendar.current
+        let weekday = calendar.component(.weekday, from: now)
+        let bit = weekday == 1 ? 6 : weekday - 2
+        let workout = ImportedWorkout(id: "hk", title: "Running", source: "Watch", start: now, end: now.addingTimeInterval(1800))
+        let summary = ActivityMath.summarize(programs: [1 << bit], logged: [now], imported: [workout, workout], interval: now.week, calendar: calendar)
+        XCTAssertEqual(summary.planned, 1)
+        XCTAssertEqual(summary.logged, 1)
+        XCTAssertEqual(summary.imported, 1)
+        XCTAssertEqual(summary.importedMinutes, 30)
+        XCTAssertTrue(summary.line.contains("from Apple Health"))
+        let empty = ActivityMath.summarize(programs: [], logged: [], imported: [], interval: now.week)
+        XCTAssertNil(empty.importedMinutes)
+        XCTAssertTrue(empty.line.isEmpty)
+        let shown = LifeEngine.items(Records(now: now), moments: [], shared: [], activity: [workout])
+        XCTAssertEqual(shown.map(\.id), ["health-hk"])
+        XCTAssertEqual(shown[0].target, .training)
+        let event = Commitment(id: "e", title: "Running", start: now, end: now.addingTimeInterval(1800))
+        let hidden = LifeEngine.items(Records(events: [event], now: now), moments: [], shared: [], activity: [workout])
+        XCTAssertFalse(hidden.contains { $0.id.hasPrefix("health-") })
+        let yesterday = ImportedWorkout(id: "old", title: "Walk", source: "Watch", start: now.days(-1), end: now.days(-1).addingTimeInterval(600))
+        XCTAssertFalse(LifeEngine.items(Records(now: now), moments: [], shared: [], activity: [yesterday]).contains { $0.id.hasPrefix("health-") })
+        XCTAssertFalse(LifeEngine.items(Records(now: now), moments: [], shared: []).contains { $0.id.hasPrefix("health-") })
+    }
+
+    func testHealthAccessAndIntegrationPreferences() {
+        for access in [HealthAccess.unsupported, .notAsked, .asked] {
+            XCTAssertFalse(access.detail.localizedLowercase.contains("granted"))
+        }
+        XCTAssertFalse(HealthAccess.backgroundDeliveryAvailable)
+        XCTAssertFalse(HealthAccess.backgroundNote.localizedLowercase.contains("granted"))
+        let suite = "command-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        IntegrationPrefs.setBusy(["b", "a"], defaults: defaults, store: suite)
+        XCTAssertEqual(IntegrationPrefs.busyIDs(defaults: defaults, store: suite), ["a", "b"])
+        let block = UUID()
+        let program = UUID()
+        IntegrationPrefs.rememberExport(block: block, occurrence: "occ", eventID: "evt", defaults: defaults, store: suite)
+        XCTAssertTrue(IntegrationPrefs.exportedIDs(defaults: defaults, store: suite).isSuperset(of: ["occ", "evt"]))
+        XCTAssertEqual(IntegrationPrefs.eventID(for: block, defaults: defaults, store: suite), "evt")
+        IntegrationPrefs.confirm(workout: "hk", program: program, defaults: defaults, store: suite)
+        XCTAssertEqual(IntegrationPrefs.confirmed(defaults: defaults, store: suite)["hk"], program)
+        IntegrationPrefs.keepSeparate(workout: "hk", defaults: defaults, store: suite)
+        XCTAssertNil(IntegrationPrefs.confirmed(defaults: defaults, store: suite)["hk"])
+        XCTAssertTrue(IntegrationPrefs.separate(defaults: defaults, store: suite).contains("hk"))
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    func testBackupLeavesHealthAndCalendarPrivacyOut() throws {
+        XCTAssertFalse(CommandSnapshot.covered.contains { $0.localizedStandardContains("health") })
+        XCTAssertTrue(CommandSnapshot.excluded.contains { $0.contains("Health") })
+        XCTAssertTrue(CommandSnapshot.excluded.contains { $0.contains("Calendar") })
+        XCTAssertTrue(CommandSnapshot.excluded.contains { $0.contains("UserDefaults") })
+    }
+
+    private func sampleEvent(_ id: String, title: String, start: Date, calendar: String, allDay: Bool = false, canceled: Bool = false, writable: Bool = true) -> CalendarEventInput {
+        CalendarEventInput(occurrenceID: id, seriesID: id, eventID: "event-\(id)", calendarID: calendar, title: title, start: start, end: start.addingTimeInterval(allDay ? 86400 : 3600), allDay: allDay, canceled: canceled, writable: writable, colorHex: "#112233")
+    }
+
     private static var utc: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!

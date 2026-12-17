@@ -157,7 +157,8 @@ struct CommandTabs: View {
         .sensoryFeedback(.success, trigger: workspace.feedback)
         .task(id: phase) {
             guard phase == .active else { return }
-            workspace.calendar.refresh()
+            workspace.calendar.refresh(blocks: blockStamps)
+            await workspace.health.refresh()
             await workspace.reminders.updateStatus()
             while !Task.isCancelled {
                 workspace.now = .now
@@ -172,13 +173,21 @@ struct CommandTabs: View {
             } catch { return }
         }
         .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in
-            if workspace.calendar.enabled { workspace.calendar.refresh() }
+            if workspace.calendar.enabled { workspace.calendar.refresh(blocks: blockStamps) }
         }
-        .onChange(of: workspace.calendar.selectedDay) { workspace.calendar.refresh() }
-        .onChange(of: workspace.now.day) { workspace.calendar.refresh() }
+        .onChange(of: workspace.calendar.selectedDay) { workspace.calendar.refresh(blocks: blockStamps) }
+        .onChange(of: workspace.now.day) {
+            workspace.calendar.refresh(blocks: blockStamps)
+            Task { await workspace.health.refresh() }
+        }
+        .onChange(of: blocks.map(\.id)) { workspace.calendar.refresh(blocks: blockStamps) }
         .task(id: workspace.reminders.status == .authorized ? alerts : []) {
             await workspace.reminders.sync(alerts)
         }
+    }
+
+    private var blockStamps: [LocalBlockStamp] {
+        blocks.filter { $0.area?.archived != true }.map { LocalBlockStamp(title: $0.title, start: $0.start) }
     }
 }
 

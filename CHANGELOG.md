@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.8 — Connected life
+
+Calendar and Apple Health now feed the plan that is already on the phone. No new SwiftData models were added. People and Money were not added.
+
+- EventKit still supplies every calendar the phone already has, including iCloud, Google, and Exchange. There is no Google sign-in. Access stays read-only until a confirmation adds or updates one event. Busy calendars keep the time and hide the title. A Command block and the event exported from it are not both shown.
+- HealthKit reads steps, distance, active energy, exercise minutes, sleep, heart rate, resting heart rate, heart rate variability, weight, and workouts. Missing samples stay blank. Overlapping sleep is merged. Duplicate workouts are collapsed. Command does not claim that read access was granted, because HealthKit does not say.
+- Imported workouts appear in Training with their source and duration. Matching one to a planned session stores that choice. It does not create sets, reps, or weight. Logged sessions stay the only place those numbers exist.
+- Settings → Integrations shows the two native connections, the calendars you include, the last refresh, and the privacy choices. An integration with nothing to show stays off Today, Plan, and Review.
+- Health readings, imported workouts, calendar privacy, and workout matches stay out of the backup file. Existing workout sessions are unchanged.
+- This iOS SDK does not offer `HKHealthStore.enableBackgroundDelivery` on iPhone. Command refreshes Health when the app becomes active and registers observer queries while it is running. Real samples require a signed iPhone whose provisioning profile includes HealthKit. The simulator has no Health data.
+
 ## 1.7 — Workspace
 
 The Projects tab is now Workspace. Projects, Goals, and Routines open from there. Training, Sermon Studio, and Notes & Ideas are recorded in the catalog and stay off. No new SwiftData models were added.

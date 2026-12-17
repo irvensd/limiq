@@ -35,7 +35,9 @@ struct Records {
     var deadlines: [TaskItem] { tasks.filter { $0.open && $0.due != nil }.sorted { $0.due! < $1.due! } }
     var running: FocusSession? { sessions.first { $0.start <= now && $0.end > now } }
     var schedule: [Commitment] {
-        (blocks.filter { $0.area?.archived != true }.map(Commitment.local) + events).sorted { $0.start < $1.start }
+        let local = blocks.filter { $0.area?.archived != true }.map(Commitment.local)
+        let stamps = local.map { LocalBlockStamp(title: $0.title, start: $0.start) }
+        return (local + CalendarBridge.withoutMatchingBlocks(events, stamps: stamps)).sorted { $0.start < $1.start }
     }
     func agenda(_ day: Date) -> [Commitment] {
         let interval = DateInterval(start: day.day, end: day.day.days(1))
@@ -212,6 +214,7 @@ enum Editor: Identifiable {
 @Observable @MainActor final class Workspace {
     let context: ModelContext
     let calendar = CalendarService()
+    let health = HealthService()
     let reminders = ReminderService()
     var editor: Editor?
     var error: String?
@@ -595,7 +598,8 @@ struct CommandSnapshot: Codable {
     ]
     static let excluded = [
         "Apple Calendar events stay on the device and are not copied.",
-        "Module layout, availability, and the display name stay in UserDefaults.",
+        "Module layout, availability, the display name, calendar privacy, and workout matches stay in UserDefaults.",
+        "Apple Health readings and imported workouts stay in memory and are not copied.",
         "A workout block id and a sermon delivery block id have no source id, so import leaves them unset."
     ]
 

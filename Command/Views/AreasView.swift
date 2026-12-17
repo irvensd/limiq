@@ -880,13 +880,21 @@ private struct SlotDraft: Identifiable {
 
 struct TrainingHome: View {
     @Environment(\.records) private var data
+    @Environment(Workspace.self) private var workspace
     @State private var creating = false
+    @State private var matching: ImportedWorkout?
 
     var body: some View {
+        let imported = HealthMath.deduped(workspace.health.reading.workouts)
+        let week = ActivityMath.summarize(programs: data.programs.map(\.weekdays), logged: data.workouts.map(\.start), imported: imported, interval: data.now.week)
+        let _ = workspace.health.revision
         List {
-            if data.programs.isEmpty && data.workouts.isEmpty {
+            if data.programs.isEmpty && data.workouts.isEmpty && imported.isEmpty {
                 ContentUnavailableView("No programs", systemImage: "dumbbell",
                                        description: Text("Add a workout you repeat. Logging it puts that hour on the plan."))
+            }
+            if !week.line.isEmpty {
+                Section { Text(week.line).font(.footnote).foregroundStyle(.secondary) }
             }
             if !data.programs.isEmpty {
                 Section("Programs") {
@@ -899,6 +907,13 @@ struct TrainingHome: View {
                 Section("Sessions") {
                     ForEach(data.workouts.prefix(8)) { session in
                         NavigationLink(session.title) { SessionLog(session: session) }
+                    }
+                }
+            }
+            if !imported.isEmpty {
+                Section("Apple Health") {
+                    ForEach(imported) { workout in
+                        healthRow(workout)
                     }
                 }
             }
@@ -921,6 +936,41 @@ struct TrainingHome: View {
         }
         .sheet(isPresented: $creating) {
             NavigationStack { ProgramEditor(program: nil) }
+        }
+        .confirmationDialog("Match this workout?", isPresented: Binding(get: { matching != nil }, set: { if !$0 { matching = nil } }), titleVisibility: .visible) {
+            if let matching {
+                ForEach(candidates(matching)) { program in
+                    Button("Match to \(program.name)") { workspace.health.confirm(matching, program: program.id) }
+                }
+                Button("Keep separate") { workspace.health.keepSeparate(matching) }
+            }
+        } message: {
+            Text("Matching records the choice only. Sets, reps, and weight stay on workouts you log yourself.")
+        }
+    }
+
+    private func healthRow(_ workout: ImportedWorkout) -> some View {
+        let link = workspace.health.decision(workout, programs: data.programs)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(workout.title)
+            Text("\(workout.source) · \(Metrics.duration(max(1, Int(workout.end.timeIntervalSince(workout.start) / 60))))")
+                .font(.footnote).foregroundStyle(.secondary)
+            switch link {
+            case .linked(let id):
+                Text("Matched to \(data.programs.first { $0.id == id }?.name ?? "a program")").font(.footnote)
+            case .planned, .choose:
+                Button("Match") { matching = workout }.accessibilityIdentifier("match \(workout.id)")
+            case .duplicate, .separate:
+                EmptyView()
+            }
+        }
+    }
+
+    private func candidates(_ workout: ImportedWorkout) -> [TrainingProgram] {
+        switch workspace.health.decision(workout, programs: data.programs) {
+        case .planned(let id): data.programs.filter { $0.id == id }
+        case .choose(let ids): data.programs.filter { ids.contains($0.id) }
+        default: []
         }
     }
 }

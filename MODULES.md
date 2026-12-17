@@ -30,7 +30,8 @@ Pins are status cards on Today and Review. `LifeEngine` adds a separate “Also 
 Left out on purpose, in `CommandSnapshot.excluded`:
 
 - Apple Calendar events stay on the device.
-- Module layout, availability, and the display name stay in UserDefaults.
+- Module layout, availability, the display name, calendar privacy, and workout matches stay in UserDefaults.
+- Apple Health readings and imported workouts stay in memory and are not copied.
 - A workout’s block id and a sermon delivery’s block id have no source id, so import leaves them unset.
 
 Entry files written before deadlines existed omit `source` on an entry. They still import. A deadline is kept only when the entry in the file has a source id.
@@ -55,7 +56,7 @@ These records live in the local store. There is no server.
 - **Set.** Session id, exercise id, weight, reps, and completion. Sets are history, not tasks.
 - **Personal record.** Exercise id, best value, and the session id that set it.
 
-Today, when Training is pinned, shows the next session’s title and time. Plan shows the linked block through the existing agenda. Review counts sessions and total volume for the week, separate from measured focus. A reminder uses the existing notification queue with an id prefixed `training.` so it cannot collide with a task id. Export adds these records to the snapshot with the same copy-and-remap rules.
+Today, when Training is pinned, shows the next session’s title and time. Plan shows the linked block through the existing agenda. Review counts planned programs, logged sessions, and total volume for the week, separate from measured focus and from Apple Health. A reminder uses the existing notification queue with an id prefixed `training.` so it cannot collide with a task id. Export adds these records to the snapshot with the same copy-and-remap rules. An Apple Health workout is not one of these records. It is not given sets, reps, or weight.
 
 ## Sermon Studio
 
@@ -78,15 +79,20 @@ A folder you add is separate. It keeps the fields you name, such as Scripture, a
 
 ## Today and search
 
-`LifeEngine` reads stored records and returns at most eight rows. It skips a task already in the top priorities, a commitment already in the first three events, and a second row with the same title. Folder rows appear only for a folder with Show on Today on, and only when the entry is overdue, due within two days, scheduled today or tomorrow, or pinned. Training adds the next session when it is today or tomorrow and that name is not already on the agenda or a pin. A logged session can add one progress row.
+`LifeEngine` reads stored records and returns at most eight rows. It skips a task already in the top priorities, a commitment already in the first three events, and a second row with the same title. Folder rows appear only for a folder with Show on Today on, and only when the entry is overdue, due within two days, scheduled today or tomorrow, or pinned. Training adds the next session when it is today or tomorrow and that name is not already on the agenda or a pin. A logged session can add one progress row. An Apple Health workout from today can add one row when that title is not already shown. An empty result still hides the section.
 
 Search is a field on Today and on Workspace. `LifeSearch` groups hits for tasks, projects, goals, notes, ideas, reminders, routines, training, sermons, folders, entries, and schedule blocks. A calendar event with the same title and start as a block is not a second hit. A future module adds a `SearchSource`. Sets, personal records, focus sessions, and daily plans are not their own rows. The session, the task, and the block are.
 
-`ModuleContract.all` names training, sermon, people, money, and health. Training is the only one with a workspace screen. People, money, and health have no records and no screens. Each would keep its own records and share Today, reminders, search, and backup. None of them add a tab.
+`ModuleContract.all` names training, sermon, people, money, and health. Training is the only one with a workspace screen. People, money, and the health workspace module have no records and no screens. Apple Health in Settings is a reader, not that module. None of them add a tab.
 
-## V1.8 sequence
+## Integrations
 
-1. Notes & Ideas as a Workspace view over the inbox. This screen is on.
-2. Training records, one session log, backup remap, and a pin that reads the next session. This screen is on.
-3. Sermon records remain for backup and search. The built-in Sermon Studio screen is not offered.
-4. Only after a module can contribute real cards and signals should `ModuleID.available` return true for it.
+Settings → Integrations is the screen for Apple Calendar and Apple Health. Nothing else is offered there.
+
+Calendar discovery uses the calendars EventKit already has. iCloud, Google, and Exchange appear when the phone already has them. Command does not add a Google sign-in. The default is read-only. Adding or editing an event requires a confirmation, and the calendar must allow changes. A busy calendar keeps the event time for conflicts and shows the title as Busy. Recurring events stay expanded by the system. All-day events do not count as overlaps. The app refreshes when it becomes active, when the selected day changes, and when EventKit posts a store change. A block exported to a calendar, or a block with the same title and start, is not shown again as a calendar event.
+
+Apple Health uses HealthKit queries for the day’s cumulative steps, walking and running distance, active energy, and exercise minutes. Sleep samples that count as asleep are merged so overlapping stages are not added twice. Heart rate for the day is an average. Resting heart rate, heart rate variability, and weight are the latest sample in the past week, or blank when there is none. Workouts keep the HealthKit identifier, the activity name, the source, and the duration. A second copy of the same workout is dropped. Missing data is left blank. A real zero from a statistics query can be shown. HealthKit does not tell the app whether a read was allowed, so the screen says that Command asked, not that access was granted.
+
+This iOS SDK does not include `HKHealthStore.enableBackgroundDelivery` for iPhone. Command refreshes on the foreground and registers observer queries for steps, sleep, and workouts while the app is running. Reading real samples needs a signed iPhone and the HealthKit entitlement. The simulator reports that Apple Health is unavailable.
+
+Training lists imported workouts under Apple Health when any exist. A unique or ambiguous match to a planned program asks before it is stored. The stored choice is a program id. Logged sets stay on the session you entered. Review lists planned workouts, logged workouts, measured focus, and Apple Health workouts as separate lines, and only when there is something to count. The task ring does not include them.

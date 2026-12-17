@@ -92,6 +92,116 @@ struct PermissionLink: View {
     }
 }
 
+struct IntegrationsView: View {
+    @Environment(Workspace.self) private var workspace
+    @Environment(\.dismiss) private var dismiss
+    var showsDone = false
+
+    var body: some View {
+        Form {
+            calendarSection
+            healthSection
+        }
+        .navigationTitle("Integrations")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { if showsDone { Button("Done") { dismiss() } } }
+    }
+
+    private var calendarSection: some View {
+        let calendar = workspace.calendar
+        return Section {
+            if calendar.usingSample {
+                Text("Sample calendars for this test. They are not from Apple Calendar.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if calendar.denied && !calendar.usingSample {
+                PermissionLink("Calendar access")
+            } else {
+                CalendarControl()
+            }
+            if calendar.enabled, let last = calendar.lastRefresh {
+                LabeledContent("Last refresh", value: last.formatted(date: .omitted, time: .shortened))
+            }
+            if calendar.enabled && !calendar.denied {
+                if calendar.calendars.isEmpty {
+                    Text("No calendars are available.").foregroundStyle(.secondary)
+                }
+                ForEach(calendar.calendars) { item in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle(isOn: included(item.id)) {
+                            HStack(spacing: 8) {
+                                Circle().fill(Color(hex: item.colorHex) ?? .command).frame(width: 10, height: 10)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.title)
+                                    Text(item.writable ? item.source : "\(item.source) · read only")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .accessibilityIdentifier("calendar.\(item.id)")
+                        if isIncluded(item.id) {
+                            Toggle("Show titles as Busy", isOn: busy(item.id))
+                                .accessibilityIdentifier("busy.\(item.id)")
+                        }
+                    }
+                }
+            }
+        } header: { Text("Apple Calendar") } footer: {
+            Text("Command reads every calendar on this iPhone, including iCloud, Google, and Exchange. It asks before it adds or changes an event. Busy calendars keep their time and hide the title.")
+        }
+    }
+
+    private var healthSection: some View {
+        let health = workspace.health
+        return Section {
+            Text(health.usingSample ? "This is sample data for a test. It is not a reading from Apple Health." : health.access.detail)
+                .font(.footnote)
+                .accessibilityIdentifier("healthStatus")
+            if health.access != .unsupported && !health.usingSample {
+                if health.enabled {
+                    Button("Refresh") { Task { await health.refresh() } }
+                    Button("Stop using Apple Health") { health.disconnect() }
+                } else {
+                    Button("Connect Apple Health") { Task { await health.connect() } }
+                        .accessibilityIdentifier("healthConnect")
+                }
+            }
+            if let problem = health.problem { Text(problem).font(.footnote).foregroundStyle(.secondary) }
+            if let last = health.reading.refreshed {
+                LabeledContent("Last refresh", value: last.formatted(date: .omitted, time: .shortened))
+            }
+            ForEach(health.reading.lines) { line in
+                LabeledContent(line.name, value: line.value)
+                    .accessibilityIdentifier("health.\(line.id)")
+            }
+            if health.enabled && !health.usingSample && health.reading.lines.isEmpty && health.reading.workouts.isEmpty {
+                Text("No readings yet. Missing data stays blank.").foregroundStyle(.secondary)
+            }
+        } header: { Text("Apple Health") } footer: {
+            Text("\(HealthAccess.backgroundNote) Readings stay on this iPhone and are left out of backup files. A signed iPhone is required. The simulator has no Apple Health data. Command cannot tell whether read access was allowed.")
+        }
+    }
+
+    private func isIncluded(_ id: String) -> Bool {
+        workspace.calendar.selectedIDs.isEmpty || workspace.calendar.selectedIDs.contains(id)
+    }
+
+    private func included(_ id: String) -> Binding<Bool> {
+        Binding(get: { isIncluded(id) }, set: { on in
+            var ids = workspace.calendar.selectedIDs
+            if ids.isEmpty { ids = workspace.calendar.calendars.map(\.id) }
+            if on { if !ids.contains(id) { ids.append(id) } }
+            else { ids.removeAll { $0 == id } }
+            if Set(ids) == Set(workspace.calendar.calendars.map(\.id)) { ids = [] }
+            workspace.calendar.selectedIDs = ids
+        })
+    }
+
+    private func busy(_ id: String) -> Binding<Bool> {
+        Binding(get: { IntegrationPrefs.busyIDs().contains(id) }, set: { workspace.calendar.setBusy(id, $0) })
+    }
+}
+
 struct CalendarControl: View {
     @Environment(Workspace.self) private var workspace
     var body: some View {
@@ -143,25 +253,10 @@ struct SettingsView: View {
                 Text("Areas organize projects. Open a project to change its status, tasks, and notes.")
             }
             Section {
-                CalendarControl()
-                if workspace.calendar.enabled && !workspace.calendar.denied {
-                    if workspace.calendar.calendars.isEmpty {
-                        Text("No calendars are available.").foregroundStyle(.secondary)
-                    }
-                    ForEach(workspace.calendar.calendars, id: \.id) { calendar in
-                        Toggle(calendar.title, isOn: Binding(get: {
-                            workspace.calendar.selectedIDs.isEmpty || workspace.calendar.selectedIDs.contains(calendar.id)
-                        }, set: { included in
-                            var ids = workspace.calendar.selectedIDs
-                            if ids.isEmpty { ids = workspace.calendar.calendars.map(\.id) }
-                            if included { if !ids.contains(calendar.id) { ids.append(calendar.id) } }
-                            else { ids.removeAll { $0 == calendar.id } }
-                            workspace.calendar.selectedIDs = ids
-                        }))
-                    }
-                }
-            } header: { Text("Calendar") } footer: {
-                Text("Command reads the calendars you choose. It does not add or change events.")
+                NavigationLink("Integrations") { IntegrationsView() }
+                    .accessibilityIdentifier("integrations")
+            } footer: {
+                Text("Calendar and Apple Health stay on this iPhone. Command asks before it changes a calendar.")
             }
             Section("Notifications") {
                 switch workspace.reminders.status {
@@ -448,7 +543,7 @@ struct OnboardingView: View {
             Button("Start with demonstration data") { finish(names: names.filter { selected.contains($0) }, examples: true) }
                 .accessibilityIdentifier("onboardingExamples")
         } header: { Text("Step 4 of 4") } footer: {
-            Text("Calendar and notifications are optional. Command works fully without them and never changes your calendars.")
+            Text("Calendar and notifications are optional. Command works without them. It asks before changing a calendar.")
         }
     }
 

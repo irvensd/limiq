@@ -21,7 +21,8 @@ struct TodayView: View {
         let brief = Briefing(data)
         let routines = data.routines.filter { Routines.occurs($0, on: data.now) }
         let feed = LifeEngine.items(data, moments: data.entryMoments, shared: data.sharedFolders,
-                                    announced: ModuleBridge.cards(data, pinnedOnly: true).map(\.status))
+                                    announced: ModuleBridge.cards(data, pinnedOnly: true).map(\.status),
+                                    activity: workspace.health.reading.workouts)
         List {
             Button { showBriefing = true } label: { hero(brief) }
                 .buttonStyle(.plain)

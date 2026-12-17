@@ -1,6 +1,13 @@
 import SwiftUI
 
 extension Color {
+    init?(hex: String) {
+        var text = hex.trimmed
+        if text.hasPrefix("#") { text.removeFirst() }
+        guard text.count == 6, let value = Int(text, radix: 16) else { return nil }
+        self.init(red: Double((value >> 16) & 0xFF) / 255, green: Double((value >> 8) & 0xFF) / 255, blue: Double(value & 0xFF) / 255)
+    }
+
     static let command = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 0.39, green: 0.66, blue: 1, alpha: 1)

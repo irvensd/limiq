@@ -79,16 +79,26 @@ struct ReviewView: View {
                 LabeledContent("Scheduled time", value: Metrics.duration(report.scheduled))
                 LabeledContent("Measured focus", value: Metrics.duration(report.actual))
                 let weekWorkouts = data.workouts.filter { week.includes($0.start) }
+                let activity = ActivityMath.summarize(programs: data.programs.map(\.weekdays), logged: data.workouts.map(\.start), imported: workspace.health.reading.workouts, interval: week)
                 let delivered = data.deliveries.filter { week.includes($0.date) }
+                if activity.planned > 0 {
+                    LabeledContent("Planned workouts", value: "\(activity.planned)")
+                }
                 if !weekWorkouts.isEmpty {
-                    LabeledContent("Workouts", value: "\(weekWorkouts.count)")
+                    LabeledContent("Logged workouts", value: "\(weekWorkouts.count)")
                     LabeledContent("Training volume", value: TrainingPlan.volume(data.sets.filter { set in weekWorkouts.contains { $0.id == set.sessionID } }).formatted(.number.precision(.fractionLength(0))))
+                }
+                if activity.imported > 0 {
+                    LabeledContent("Apple Health workouts", value: "\(activity.imported)")
+                    if let minutes = activity.importedMinutes {
+                        LabeledContent("Apple Health duration", value: Metrics.duration(minutes))
+                    }
                 }
                 if !delivered.isEmpty {
                     LabeledContent("Sermons delivered", value: "\(delivered.count)")
                 }
             } header: { Text("Where did my time go?") } footer: {
-                Text("Estimated work is the guess on tasks due this week. Scheduled time is blocks on the plan. Measured focus is time you recorded. Workouts and delivered sermons are counted beside that, and they stay out of the task ring.")
+                Text("Estimated work is the guess on tasks due this week. Scheduled time is blocks on the plan. Measured focus is time you recorded. Planned workouts, logged workouts, Apple Health workouts, and delivered sermons stay beside that and out of the task ring.")
             }
             Section {
                 if report.overdue.isEmpty && report.unfinished.isEmpty && report.neglectedGoals.isEmpty {

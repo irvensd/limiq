@@ -10,6 +10,9 @@ struct BlockEditor: View {
     @State private var area: LifeArea?
     @State private var protected: Bool
     @State private var confirm = false
+    @State private var confirmAdd = false
+    @State private var confirmUpdate = false
+    @State private var created: ScheduleBlock?
 
     init(block: ScheduleBlock?, day: Date, suggested: String = "", protected: Bool = false) {
         self.block = block
@@ -46,6 +49,21 @@ struct BlockEditor: View {
                     ForEach(conflicts) { Label($0.title, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
                 }
             }
+            if let blockID = block?.id ?? created?.id, workspace.calendar.isExported(blockID), workspace.calendar.enabled, !workspace.calendar.denied, !workspace.calendar.usingSample {
+                Section {
+                    Button("Update the calendar event") { confirmUpdate = true }
+                        .accessibilityIdentifier("updateCalendar")
+                } footer: {
+                    Text("Command changes a calendar only after you confirm.")
+                }
+            } else if workspace.calendar.enabled, !workspace.calendar.denied, !workspace.calendar.usingSample, workspace.calendar.calendars.contains(where: \.writable) {
+                Section {
+                    Button("Add to calendar") { confirmAdd = true }
+                        .accessibilityIdentifier("addToCalendar")
+                } footer: {
+                    Text("Command changes a calendar only after you confirm.")
+                }
+            }
             if let block {
                 Section { DeleteAction(title: "Delete block") { workspace.remove(block, close: true) } }
             }
@@ -60,17 +78,49 @@ struct BlockEditor: View {
         .confirmationDialog("Overlap another commitment?", isPresented: $confirm, titleVisibility: .visible) {
             Button("Save anyway", action: save)
         }
+        .confirmationDialog("Add this block to a calendar?", isPresented: $confirmAdd, titleVisibility: .visible) {
+            ForEach(workspace.calendar.calendars.filter(\.writable)) { calendar in
+                Button(calendar.title) { export(to: calendar.id) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This adds one event to the calendar you choose.")
+        }
+        .confirmationDialog("Update the calendar event?", isPresented: $confirmUpdate, titleVisibility: .visible) {
+            Button("Update the calendar event") { export(to: "") }
+            Button("Cancel", role: .cancel) {}
+        }
     }
 
-    private func save() {
-        let item = block ?? ScheduleBlock(title.trimmed, start: start, end: end)
-        if block == nil { workspace.context.insert(item) }
+    private func save() { _ = persist(close: true) }
+
+    @discardableResult private func persist(close: Bool) -> ScheduleBlock? {
+        let item: ScheduleBlock
+        if let block {
+            item = block
+        } else if let created {
+            item = created
+        } else {
+            item = ScheduleBlock(title.trimmed, start: start, end: end)
+            workspace.context.insert(item)
+            created = item
+        }
         item.title = title.trimmed
         item.area = area
         item.start = start
         item.end = end
         item.protected = protected
         workspace.calendar.selectedDay = start.day
-        workspace.save(close: true)
+        guard workspace.save(close: close) else { return nil }
+        return item
+    }
+
+    private func export(to calendarID: String) {
+        guard let item = persist(close: false) else { return }
+        do {
+            try workspace.calendar.export(title: item.title, start: item.start, end: item.end, calendarID: calendarID, blockID: item.id, confirmed: true)
+        } catch {
+            workspace.error = error.localizedDescription
+        }
     }
 }

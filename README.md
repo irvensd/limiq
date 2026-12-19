@@ -56,7 +56,7 @@ Calendar and Apple Health read what is already on the phone. No account, paid AP
 
 - Apple Calendar stays read-only until you confirm an add or an edit. Command sees the calendars EventKit already has, including iCloud, Google, and Exchange. It does not sign in to Google itself. You can hide a calendar, show its events as Busy, and refresh when the app opens or the calendar store changes. A block and an exported event are not shown twice.
 - Apple Health can show steps, walking and running distance, active energy, exercise minutes, sleep, heart rate, resting heart rate, heart rate variability, weight, and workouts. A missing reading stays blank. Command cannot tell whether Apple allowed the read. Imported workouts stay separate from sets you log. Matching one to a program records that choice only.
-- Settings → Integrations is the only place those controls live. Health readings and calendar privacy choices are left out of backup files.
+- Plan’s Apple Calendar menu chooses which calendars to show, their colors, and Busy. Connect Apple Health stays in Settings → Integrations. Health readings and calendar privacy choices are left out of backup files.
 - A signed iPhone is required for real Health samples. The simulator reports Apple Health as unavailable. This iOS SDK does not offer HealthKit background delivery on iPhone. Command refreshes when you open it and watches for new samples while it is running.
 - Version 1.8.
 

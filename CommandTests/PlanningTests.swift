@@ -93,6 +93,9 @@ final class PlanningTests: XCTestCase {
         XCTAssertEqual(brief.priorities.count, 3)
         XCTAssertEqual(brief.overdue.map(\.id), [overdue.id])
         XCTAssertEqual(brief.upcoming.map(\.id), [upcoming.id])
+        XCTAssertEqual(brief.planned.map(\.id), [upcoming.id])
+        XCTAssertEqual(brief.suggestions.count, 3)
+        XCTAssertFalse(brief.suggestions.contains { $0.id == upcoming.id || $0.id == done.id })
         XCTAssertEqual(brief.total, 2)
         XCTAssertEqual(brief.done.count, 1)
         XCTAssertEqual(data.alerts.map(\.id), [upcoming.id.uuidString])
@@ -979,7 +982,9 @@ final class PlanningTests: XCTestCase {
         XCTAssertEqual(rows.map(\.title), ["Busy"])
         XCTAssertTrue(rows[0].busy)
         XCTAssertFalse(rows[0].writable)
+        XCTAssertEqual(rows[0].colorHex, "#112233")
         XCTAssertEqual(rows[0].start, start)
+        XCTAssertEqual(rows[0].end, start.addingTimeInterval(3600))
         let other = Commitment(id: "deep", title: "Deep work", start: start, end: start.addingTimeInterval(3600), calendarID: "icloud")
         XCTAssertEqual(Capacity.overlapCount(rows + [other]), 1)
         let holiday = sampleEvent("holiday", title: "Holiday", start: start, calendar: "google", allDay: true)
@@ -1069,7 +1074,14 @@ final class PlanningTests: XCTestCase {
             XCTAssertFalse(access.detail.localizedLowercase.contains("granted"))
         }
         XCTAssertFalse(HealthAccess.backgroundDeliveryAvailable)
-        XCTAssertFalse(HealthAccess.backgroundNote.localizedLowercase.contains("granted"))
+        XCTAssertEqual(HealthAccess.backgroundNote, "Command updates Apple Health when you open the app.")
+        XCTAssertFalse(HealthAccess.backgroundNote.localizedLowercase.contains("sdk"))
+        XCTAssertNil(HealthReading().todayLine)
+        XCTAssertNil(HealthReading(heartRate: 72, workouts: [ImportedWorkout(id: "hk", title: "Running", source: "Watch", start: now, end: now.addingTimeInterval(600))]).todayLine)
+        let line = HealthReading(steps: 1234, exerciseMinutes: 22).todayLine
+        XCTAssertTrue(line?.contains("steps") == true)
+        XCTAssertTrue(line?.contains("exercise") == true)
+        XCTAssertFalse(line?.contains("bpm") == true)
         let suite = "command-tests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         IntegrationPrefs.setBusy(["b", "a"], defaults: defaults, store: suite)

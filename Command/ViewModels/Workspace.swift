@@ -103,6 +103,8 @@ extension EnvironmentValues {
 
 struct Briefing {
     let priorities: [TaskItem]
+    let planned: [TaskItem]
+    let suggestions: [TaskItem]
     let overdue: [TaskItem]
     let upcoming: [TaskItem]
     let done: [TaskItem]
@@ -121,6 +123,9 @@ struct Briefing {
         overdue = due.filter { $0.due! < data.now }
         upcoming = due.filter { $0.due! >= data.now && $0.due! < day.end.days(2) }
         let committed = data.committed(on: data.now)
+        planned = committed.filter { $0.completed == nil }
+        let committedIDs = Set(committed.map(\.id))
+        suggestions = Array(ranked.lazy.filter { !committedIDs.contains($0.id) }.prefix(3))
         done = committed.filter { $0.completed != nil }
         total = committed.count
         focus = Metrics.focusSeconds(data.sessions, in: day, now: data.now) / 60

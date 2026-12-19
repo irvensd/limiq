@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9 — Today and Capture preview
+
+- Today separates planned work from suggested tasks. Plan my day and Today use the same suggestions. Tap the briefing for details or add a first task from the empty list.
+- Capture keeps the latest saved item above the keyboard. Tap Open to organize it or keep typing to capture another item.
+- Existing tasks, plans and inbox records use the same local store.
+
 ## 1.8 — Connected life
 
 Calendar and Apple Health now feed the plan that is already on the phone. No new SwiftData models were added. People and Money were not added.

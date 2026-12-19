@@ -49,16 +49,50 @@ import XCTest
         module.tap()
     }
 
-    func testCreateEditAndPersist() {
-        create("Draft talk")
-        app.buttons["openTask Draft talk"].tap()
+    private func snapshot(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    func testTodayFirstTaskAndSuggestions() {
+        let first = app.buttons["addFirstTask"]
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        snapshot("Today empty")
+        first.tap()
         XCTAssertTrue(titleField.waitForExistence(timeout: 5))
-        titleField.tap(withNumberOfTaps: 3, numberOfTouches: 1)
+        titleField.tap()
+        titleField.typeText("Rehearse keynote")
+        app.buttons["save"].tap()
+        XCTAssertTrue(app.buttons["openTask Rehearse keynote"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Suggested"].exists)
+        XCTAssertTrue(app.buttons["planMyDay"].label.contains("0 planned"))
+        snapshot("Today suggested")
+        app.buttons["planMyDay"].tap()
+        let suggestion = app.buttons["suggest Rehearse keynote"]
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 5))
+        suggestion.tap()
+        app.buttons["savePlan"].tap()
+        XCTAssertTrue(app.buttons["Planned today"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Suggested"].exists)
+        XCTAssertTrue(app.buttons["planMyDay"].label.contains("1 planned"))
+        snapshot("Today planned")
+    }
+
+    func testCreateEditAndPersist() {
+        let original = "Draft talk"
+        create(original)
+        app.buttons["openTask \(original)"].tap()
+        XCTAssertTrue(titleField.waitForExistence(timeout: 5))
+        // A triple tap can select only the first word on iOS 27.
+        titleField.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        titleField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: original.count))
         titleField.typeText("Rehearse keynote")
         app.buttons["save"].tap()
         relaunch()
         XCTAssertTrue(app.buttons["openTask Rehearse keynote"].waitForExistence(timeout: 8))
-        XCTAssertFalse(app.buttons["openTask Draft talk"].exists)
+        XCTAssertFalse(app.buttons["openTask \(original)"].exists)
     }
 
     func testCompleteAndReopenAfterRelaunch() {
@@ -82,9 +116,15 @@ import XCTest
         let field = app.textFields["captureText"]
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         field.tap()
+        snapshot("Capture ready")
         field.typeText("Hold the retreat idea")
         app.buttons["captureSend"].tap()
         XCTAssertTrue(app.staticTexts["Hold the retreat idea"].waitForExistence(timeout: 5))
+        let open = app.buttons["openSavedCapture"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        XCTAssertTrue(open.isHittable)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        snapshot("Capture saved")
         relaunch()
         app.tabBars.buttons["Capture"].tap()
         XCTAssertTrue(app.staticTexts["Hold the retreat idea"].waitForExistence(timeout: 8))
@@ -336,7 +376,7 @@ import XCTest
         field.tap()
         field.typeText("Call the printer")
         app.buttons["captureSend"].tap()
-        app.buttons["Organize"].firstMatch.tap()
+        app.buttons["openSavedCapture"].tap()
         app.buttons["Convert to task"].tap()
         relaunch()
         XCTAssertTrue(app.buttons["openTask Call the printer"].waitForExistence(timeout: 8))
@@ -436,6 +476,14 @@ import XCTest
         app.tabBars.buttons["Plan"].tap()
         XCTAssertTrue(app.staticTexts["Preview meeting"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["Home dinner"].exists)
+        app.buttons["planMenu"].tap()
+        app.buttons["planCalendar"].tap()
+        XCTAssertTrue(app.navigationBars["Apple Calendar"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.switches["calendar.preview-home"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.switches["busy.preview-work"].exists)
+        XCTAssertFalse(app.staticTexts["healthStatus"].exists)
+        XCTAssertFalse(app.buttons["healthConnect"].exists)
+        app.buttons["Done"].tap()
         app.tabBars.buttons["Today"].tap()
         app.buttons["settings"].tap()
         app.buttons["integrations"].tap()
@@ -460,6 +508,7 @@ import XCTest
         XCTAssertTrue(app.staticTexts["Also today"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["Running"].exists)
         XCTAssertFalse(app.staticTexts["0 steps"].exists)
+        XCTAssertFalse(app.staticTexts["healthToday"].exists)
         app.buttons["settings"].tap()
         app.buttons["integrations"].tap()
         let steps = app.descendants(matching: .any)["health.steps"]
@@ -469,6 +518,10 @@ import XCTest
         let status = app.staticTexts["healthStatus"]
         XCTAssertTrue(status.waitForExistence(timeout: 5))
         XCTAssertFalse(status.label.localizedLowercase.contains("granted"))
+        let note = app.staticTexts["Command updates Apple Health when you open the app."]
+        if !note.exists { app.swipeUp() }
+        XCTAssertTrue(note.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "SDK")).firstMatch.exists)
         app.navigationBars["Integrations"].buttons.firstMatch.tap()
         app.buttons["Done"].tap()
         app.tabBars.buttons["Workspace"].tap()

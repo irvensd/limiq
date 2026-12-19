@@ -67,14 +67,13 @@ struct PlanView: View {
                 .padding(16)
                 .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressed)
             .planRow()
         }
         .listStyle(.plain)
         .listSectionSpacing(0)
         .scrollContentBackground(.hidden)
         .background(Color(.systemGroupedBackground))
-        .buttonStyle(.plain)
         .commandScreen()
         .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(isPresented: $showAvailability) { AvailabilityEditor() }
@@ -82,7 +81,9 @@ struct PlanView: View {
         .navigationDestination(isPresented: Binding(get: { capacityDay != nil }, set: { if !$0 { capacityDay = nil } })) {
             DayCapacityView(day: capacityDay)
         }
-        .sheet(isPresented: $showCalendar) { NavigationStack { IntegrationsView(showsDone: true) } }
+        .sheet(isPresented: $showCalendar) {
+            NavigationStack { IntegrationsView(showsDone: true, showsHealth: false) }
+        }
     }
 
     private func intro(_ totals: PlanTotals) -> some View {
@@ -125,7 +126,7 @@ struct PlanView: View {
                     .padding(.vertical, 12)
                     .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressed)
             }
             if timeline {
                 DayTimeline(day: selected.day, events: data.agenda(selected.day), planned: data.tasks)
@@ -147,6 +148,7 @@ struct PlanView: View {
             Button("Availability") { showAvailability = true }
                 .accessibilityIdentifier("planAvailability")
             Button("Apple Calendar") { showCalendar = true }
+                .accessibilityIdentifier("planCalendar")
         } label: {
             Image(systemName: "ellipsis").font(.title3.bold()).foregroundStyle(.primary)
                 .frame(width: 44, height: 44)
@@ -195,7 +197,7 @@ struct PlanView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressed)
                 .accessibilityLabel(day.formatted(date: .complete, time: .omitted))
                 .accessibilityAddTraits(chosen ? .isSelected : [])
             }
@@ -272,7 +274,7 @@ struct PlanView: View {
                 Image(systemName: "plus").font(.body.weight(.semibold)).foregroundStyle(.primary)
                     .frame(width: 32, height: 32)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressed)
             .accessibilityLabel(addLabel)
         }
         .padding(.top, 8)
@@ -342,10 +344,10 @@ private struct PlanEventCard: View {
         Group {
             if let block = event.block {
                 Button { workspace.editor = .block(block, day: block.start) } label: { row }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressed)
             } else if canEdit {
                 Button { editing = true } label: { row }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressed)
                     .accessibilityIdentifier("editEvent \(event.id)")
             } else {
                 row
@@ -355,12 +357,6 @@ private struct PlanEventCard: View {
     }
 
     private var canEdit: Bool { event.writable && !event.busy && !(event.externalID ?? "").isEmpty }
-
-    private var tint: Color {
-        if event.protected { return .indigo }
-        if let hex = event.colorHex, let color = Color(hex: hex) { return color }
-        return event.block?.area?.tint ?? .command
-    }
 
     private var row: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -375,7 +371,7 @@ private struct PlanEventCard: View {
             .monospacedDigit()
             .frame(width: 76, alignment: .trailing)
             RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(tint)
+                .fill(event.tint)
                 .frame(width: 3, height: 36)
             VStack(alignment: .leading, spacing: 2) {
                 Text(event.title).font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
@@ -389,10 +385,10 @@ private struct PlanEventCard: View {
             if !event.allDay {
                 Text(span)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(tint)
+                    .foregroundStyle(event.tint)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
-                    .background(tint.opacity(0.14), in: Capsule())
+                    .background(event.tint.opacity(0.14), in: Capsule())
             }
         }
         .padding(12)
@@ -479,10 +475,10 @@ struct TimelineRow: View {
         Group {
             if let block = event.block {
                 Button { workspace.editor = .block(block, day: block.start) } label: { row }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressed)
                     .swipeActions { Button("Delete", role: .destructive) { workspace.remove(block) } }
             } else if canEdit {
-                Button { editing = true } label: { row }.buttonStyle(.plain)
+                Button { editing = true } label: { row }.buttonStyle(.pressed)
             } else { row }
         }
         .sheet(isPresented: $editing) { NavigationStack { CalendarEventEditor(event: event) } }
@@ -498,7 +494,7 @@ struct TimelineRow: View {
             }
             .font(.footnote).monospacedDigit().frame(minWidth: 68, alignment: .trailing)
             .fixedSize(horizontal: true, vertical: false)
-            Capsule().fill(event.colorHex.flatMap(Color.init(hex:)) ?? event.block?.area?.tint ?? Color.command).frame(width: 3)
+            Capsule().fill(event.tint).frame(width: 3)
             VStack(alignment: .leading, spacing: 5) {
                 Text(event.title).fontWeight(.medium).multilineTextAlignment(.leading)
                 Text(event.protected ? "Protected time" : (event.block == nil ? "Calendar event" : (event.block?.area?.name ?? "Time block")))

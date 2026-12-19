@@ -20,6 +20,15 @@ extension LifeArea {
     var tint: Color { Color.palette[colorIndex % Color.palette.count] }
 }
 
+extension Commitment {
+    /// Calendar color when the event has one. Protected time stays indigo. A block uses its area.
+    var tint: Color {
+        if protected { return .indigo }
+        if let hex = colorHex, let color = Color(hex: hex) { return color }
+        return block?.area?.tint ?? .command
+    }
+}
+
 extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
 }
@@ -84,6 +93,28 @@ struct Ring: View {
         }
         .accessibilityHidden(true)
     }
+}
+
+/// Shrinks a control the instant it is pressed, without recoloring the label.
+struct PressedButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        PressedLabel(configuration: configuration)
+    }
+
+    private struct PressedLabel: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        var body: some View {
+            configuration.label
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+                .opacity(configuration.isPressed ? 0.72 : 1)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+        }
+    }
+}
+
+extension ButtonStyle where Self == PressedButtonStyle {
+    static var pressed: PressedButtonStyle { PressedButtonStyle() }
 }
 
 struct AreaIcon: View {
@@ -174,7 +205,7 @@ struct TaskRow: View {
             .accessibilityValue([task.area?.name, done ? "Completed" : dueText, task.priority.name,
                                  Metrics.duration(task.minutes)].compactMap { $0 }.joined(separator: ", "))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressed)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button("Delete", systemImage: "trash", role: .destructive) { confirm = true }
             Button("Edit", systemImage: "pencil") { workspace.editor = .task(task) }.tint(.command)
@@ -207,7 +238,7 @@ struct GoalRow: View {
                 Text("\(goal.current.formatted()) of \(goal.target.formatted()) \(goal.unit)")
                     .font(.caption).foregroundStyle(.secondary)
             }.padding(.vertical, 6).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(.pressed)
     }
 }
 

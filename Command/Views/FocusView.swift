@@ -96,13 +96,15 @@ struct IntegrationsView: View {
     @Environment(Workspace.self) private var workspace
     @Environment(\.dismiss) private var dismiss
     var showsDone = false
+    /// Plan asks only for calendars. Apple Health stays in Settings.
+    var showsHealth = true
 
     var body: some View {
         Form {
             calendarSection
-            healthSection
+            if showsHealth { healthSection }
         }
-        .navigationTitle("Integrations")
+        .navigationTitle(showsHealth ? "Integrations" : "Apple Calendar")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { if showsDone { Button("Done") { dismiss() } } }
     }
@@ -146,7 +148,9 @@ struct IntegrationsView: View {
                     }
                 }
             }
-        } header: { Text("Apple Calendar") } footer: {
+        } header: {
+            if showsHealth { Text("Apple Calendar") }
+        } footer: {
             Text("Command reads every calendar on this iPhone, including iCloud, Google, and Exchange. It asks before it adds or changes an event. Busy calendars keep their time and hide the title.")
         }
     }
@@ -178,7 +182,7 @@ struct IntegrationsView: View {
                 Text("No readings yet. Missing data stays blank.").foregroundStyle(.secondary)
             }
         } header: { Text("Apple Health") } footer: {
-            Text("\(HealthAccess.backgroundNote) Readings stay on this iPhone and are left out of backup files. A signed iPhone is required. The simulator has no Apple Health data. Command cannot tell whether read access was allowed.")
+            Text(HealthAccess.backgroundNote)
         }
     }
 

@@ -190,14 +190,22 @@ struct HealthReading: Equatable {
         if let weight { add("weight", "Weight", "\(weight.formatted(.number.precision(.fractionLength(1)))) kg") }
         return rows
     }
+
+    /// Steps and exercise for Today. Nil when neither was recorded, so the line stays off the screen.
+    var todayLine: String? {
+        var parts: [String] = []
+        if let steps { parts.append("\(Int(steps.rounded()).formatted()) steps") }
+        if let exerciseMinutes { parts.append("\(Metrics.duration(Int(exerciseMinutes.rounded()))) exercise") }
+        return parts.isEmpty ? nil : parts.joined(separator: "  ·  ")
+    }
 }
 
 enum HealthAccess: Equatable {
     case unsupported, notAsked, asked
 
-    /// HealthKit background delivery is not exposed to iPhone apps in this SDK.
+    /// HealthKit background delivery is not exposed to iPhone apps in this SDK. The phone copy does not mention that.
     static let backgroundDeliveryAvailable = false
-    static let backgroundNote = "This iOS SDK does not offer HealthKit background delivery on iPhone. Command refreshes when you open it and watches for new samples while it is running."
+    static let backgroundNote = "Command updates Apple Health when you open the app."
 
     var detail: String {
         switch self {

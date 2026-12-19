@@ -147,6 +147,7 @@ struct CaptureView: View {
     @Environment(\.dynamicTypeSize) private var size
     @State private var text = ""
     @State private var kind = CaptureKind.task
+    @State private var savedID: UUID?
     @State private var area: LifeArea?
     @State private var due: Date?
     @State private var showDate = false
@@ -163,18 +164,15 @@ struct CaptureView: View {
     }
 
     var body: some View {
-        let recent = Array(data.openInbox.prefix(3))
+        let inbox = data.openInbox
+        let saved = focused ? inbox.first { $0.id == savedID } : nil
+        let recent = inbox.filter { $0.id != saved?.id }.prefix(3)
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Capture").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                    Text("Quickly capture what’s on your mind.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
+            VStack(alignment: .leading, spacing: 12) {
                 composer
                 chips
-                recentHeader
-                if recent.isEmpty {
+                if saved == nil || !recent.isEmpty { recentHeader }
+                if inbox.isEmpty {
                     Text("Nothing captured yet.").font(.subheadline).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 8)
@@ -187,20 +185,43 @@ struct CaptureView: View {
             .padding(.horizontal, 20)
             .padding(.top, 8)
             .padding(.bottom, 12)
-            .background(alignment: .top) {
-                BriefingArt()
-                    .frame(height: 210)
-                    .mask(LinearGradient(colors: [.black, .black.opacity(0.85), .clear], startPoint: .top, endPoint: .bottom))
-                    .padding(.horizontal, -20)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
         }
         .background(Color(.systemGroupedBackground))
         .commandScreen()
         .scrollDismissesKeyboard(.immediately)
         .toolbar(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .top, spacing: 0) { captureHeader }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let saved {
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).font(.title2)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Saved to inbox").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        Text(saved.text).font(.subheadline.weight(.medium)).lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
+                    Button("Open") {
+                        focused = false
+                        workspace.editor = .inbox(saved)
+                    }
+                    .font(.subheadline.bold())
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityLabel("Open saved capture")
+                    .accessibilityIdentifier("openSavedCapture")
+                }
+                .padding(.horizontal, 14).padding(.vertical, 6)
+                .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 18))
+                .shadow(color: .black.opacity(0.06), radius: 6, y: 2)
+                .padding(.horizontal, 16).padding(.vertical, 6)
+            }
+        }
+        .onChange(of: text) { _, value in
+            if !value.isEmpty { savedID = nil }
+        }
+        .onChange(of: focused) { _, editing in
+            if !editing { savedID = nil }
+        }
+        .onDisappear { savedID = nil }
         .background { TapOutsideToDismiss { focused = false } }
         .onAppear {
             focused = true
@@ -214,14 +235,7 @@ struct CaptureView: View {
 
     private var captureHeader: some View {
         HStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "mountain.2.fill")
-                    .font(.footnote.weight(.bold)).foregroundStyle(.white)
-                    .frame(width: 32, height: 32)
-                    .background(Color.command, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                Text("Command").font(.title3.bold())
-            }
-            .accessibilityElement(children: .combine)
+            Text("Capture").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             Button { workspace.editor = .settings } label: {
                 Image(systemName: "ellipsis").font(.title3.bold()).foregroundStyle(.primary)
@@ -247,7 +261,7 @@ struct CaptureView: View {
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 8)
-        .background(Color(.systemGroupedBackground).opacity(0.94))
+        .background(Color(.systemGroupedBackground))
     }
 
     private var composer: some View {
@@ -267,7 +281,7 @@ struct CaptureView: View {
                             .allowsHitTesting(false)
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: 72, alignment: .topLeading)
+                .frame(maxWidth: .infinity, minHeight: 50, alignment: .topLeading)
             if area != nil || due != nil {
                 HStack(spacing: 8) {
                     if let area { Text(area.name) }
@@ -406,6 +420,7 @@ struct CaptureView: View {
         if workspace.save() {
             text = ""
             self.due = nil
+            savedID = item.id
             workspace.feedback += 1
             focused = true
         }
@@ -442,7 +457,7 @@ private struct CaptureChip: View {
             Text(kind.name).font(.caption2.weight(.medium)).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
         }
         .foregroundStyle(.primary)
-        .frame(maxWidth: .infinity, minHeight: 76)
+        .frame(maxWidth: .infinity, minHeight: 48)
         .padding(.vertical, 8)
         .padding(.horizontal, 2)
         .background(kind.tint.opacity(selected ? 0.22 : 0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))

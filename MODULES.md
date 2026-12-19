@@ -87,7 +87,7 @@ Search is a field on Today and on Workspace. `LifeSearch` groups hits for tasks,
 
 ## Integrations
 
-Settings → Integrations is the screen for Apple Calendar and Apple Health. Nothing else is offered there.
+Settings → Integrations is the screen for Apple Calendar and Apple Health. Plan’s Apple Calendar menu opens calendar choice, colors, and Busy, and leaves Apple Health in Settings. Nothing else is offered on either screen.
 
 Calendar discovery uses the calendars EventKit already has. iCloud, Google, and Exchange appear when the phone already has them. Command does not add a Google sign-in. The default is read-only. Adding or editing an event requires a confirmation, and the calendar must allow changes. A busy calendar keeps the event time for conflicts and shows the title as Busy. Recurring events stay expanded by the system. All-day events do not count as overlaps. The app refreshes when it becomes active, when the selected day changes, and when EventKit posts a store change. A block exported to a calendar, or a block with the same title and start, is not shown again as a calendar event.
 

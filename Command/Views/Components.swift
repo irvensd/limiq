@@ -1,5 +1,25 @@
 import SwiftUI
 
+enum CommandDesign {
+    static let gutter: CGFloat = 20
+    static let cardRadius: CGFloat = 24
+    static let sectionTitle = Font.title2.bold()
+    static let headline = Font.system(.title, design: .default, weight: .bold)
+    static let royal = Color(red: 0.045, green: 0.32, blue: 0.91)
+}
+
+struct CommandActionStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.headline)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18)
+            .frame(minHeight: 44)
+            .background(CommandDesign.royal, in: Capsule())
+            .opacity(configuration.isPressed ? 0.76 : 1)
+    }
+}
+
 extension Color {
     init?(hex: String) {
         var text = hex.trimmed
@@ -11,7 +31,7 @@ extension Color {
     static let command = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 0.39, green: 0.66, blue: 1, alpha: 1)
-            : UIColor(red: 0.12, green: 0.38, blue: 0.92, alpha: 1)
+            : UIColor(CommandDesign.royal)
     })
     static let palette: [Color] = [.purple, .command, .indigo, .orange, .green, .pink, .teal, .cyan]
 }

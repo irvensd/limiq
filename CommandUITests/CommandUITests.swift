@@ -8,6 +8,7 @@ import XCTest
         continueAfterFailure = false
         app.launchEnvironment["COMMAND_UI_STORE"] = UUID().uuidString
         if name.contains("Onboarding") { app.launchEnvironment["COMMAND_ONBOARDING"] = "1" }
+        if name.contains("testTodayAgenda") { app.launchArguments += ["-displayName", "Irvens"] }
         app.launch()
     }
 
@@ -69,15 +70,32 @@ import XCTest
         XCTAssertTrue(app.buttons["Suggested"].exists)
         XCTAssertTrue(app.buttons["planMyDay"].label.contains("0 planned"))
         snapshot("Today suggested")
-        app.buttons["planMyDay"].tap()
-        let suggestion = app.buttons["suggest Rehearse keynote"]
-        XCTAssertTrue(suggestion.waitForExistence(timeout: 5))
-        suggestion.tap()
-        app.buttons["savePlan"].tap()
-        XCTAssertTrue(app.buttons["Planned today"].waitForExistence(timeout: 5))
+        app.buttons["addToToday Rehearse keynote"].tap()
+        XCTAssertTrue(app.buttons["Complete Rehearse keynote"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Suggested"].exists)
         XCTAssertTrue(app.buttons["planMyDay"].label.contains("1 planned"))
         snapshot("Today planned")
+        app.buttons["todayFocus"].tap()
+        XCTAssertTrue(app.buttons["End session"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Rehearse keynote"].exists)
+        snapshot("Focus")
+        app.buttons["End session"].tap()
+        app.buttons["Done"].tap()
+        app.buttons["Complete Rehearse keynote"].tap()
+        XCTAssertTrue(app.buttons["openTask Rehearse keynote"].waitForNonExistence(timeout: 5))
+    }
+
+    func testTodayAgenda() {
+        app.buttons["settings"].tap()
+        let load = app.buttons["loadExamples"]
+        if !load.waitForExistence(timeout: 2) { app.swipeUp() }
+        load.tap()
+        app.buttons["Load"].tap()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["Later today"].waitForExistence(timeout: 8))
+        snapshot("Agenda")
+        app.buttons["See plan"].tap()
+        XCTAssertTrue(app.buttons["planMenu"].waitForExistence(timeout: 5))
     }
 
     func testCreateEditAndPersist() {

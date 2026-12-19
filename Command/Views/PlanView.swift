@@ -468,6 +468,7 @@ struct CalendarEventEditor: View {
 struct TimelineRow: View {
     @Environment(Workspace.self) private var workspace
     let event: Commitment
+    var compact = false
     var conflict = false
     @State private var editing = false
     private var canEdit: Bool { event.block == nil && event.writable && !event.busy && !(event.externalID ?? "").isEmpty }
@@ -489,7 +490,7 @@ struct TimelineRow: View {
                 if event.allDay { Text("All day") }
                 else {
                     Text(event.start, style: .time).fontWeight(.semibold)
-                    Text(event.end, style: .time).foregroundStyle(.secondary)
+                    if !compact { Text(event.end, style: .time).foregroundStyle(.secondary) }
                 }
             }
             .font(.footnote).monospacedDigit().frame(minWidth: 68, alignment: .trailing)
@@ -497,12 +498,12 @@ struct TimelineRow: View {
             Capsule().fill(event.tint).frame(width: 3)
             VStack(alignment: .leading, spacing: 5) {
                 Text(event.title).fontWeight(.medium).multilineTextAlignment(.leading)
-                Text(event.protected ? "Protected time" : (event.block == nil ? "Calendar event" : (event.block?.area?.name ?? "Time block")))
-                    .font(.footnote).foregroundStyle(.secondary)
+                if !compact { Text(event.protected ? "Protected time" : (event.block == nil ? "Calendar event" : (event.block?.area?.name ?? "Time block")))
+                    .font(.footnote).foregroundStyle(.secondary) }
                 if conflict { Label("Overlap", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange) }
             }
             Spacer(minLength: 0)
-        }.padding(.vertical, 9).contentShape(Rectangle())
+        }.frame(minHeight: compact ? 28 : nil).padding(.vertical, 9).contentShape(Rectangle())
     }
 }
 

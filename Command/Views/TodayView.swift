@@ -16,7 +16,6 @@ struct TodayView: View {
     @State private var showSearch = false
     @State private var attention = true
     @State private var route: LifeTarget?
-    @AppStorage("focusTarget") private var target = 120
 
     var body: some View {
         let brief = Briefing(data)
@@ -25,10 +24,22 @@ struct TodayView: View {
                                     announced: ModuleBridge.cards(data, pinnedOnly: true).map(\.status),
                                     activity: workspace.health.reading.workouts)
         List {
-            Button { showBriefing = true } label: { hero(brief) }
-                .buttonStyle(.pressed)
-                .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 8, trailing: 20))
+            hero(brief)
+                .listRowInsets(EdgeInsets(top: 4, leading: CommandDesign.gutter, bottom: 4, trailing: CommandDesign.gutter))
                 .listRowSeparator(.hidden)
+            shortcutRow(brief)
+            if let running = data.running {
+                Button { workspace.editor = .focus() } label: {
+                    Label("Focusing on \(running.subject)", systemImage: "timer")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(.teal)
+                }.buttonStyle(.pressed).listRowSeparator(.hidden)
+            }
+            if !brief.overdue.isEmpty {
+                Button { showBriefing = true } label: {
+                    Label("\(brief.overdue.count) overdue", systemImage: "clock.badge.exclamationmark")
+                        .font(.subheadline.weight(.medium)).foregroundStyle(.red)
+                }.buttonStyle(.pressed).listRowSeparator(.hidden)
+            }
             if brief.load.conflicts > 0 || brief.load.overloaded {
                 Button { showCapacity = true } label: {
                     Label(pressure(brief.load), systemImage: "exclamationmark.triangle")
@@ -37,20 +48,6 @@ struct TodayView: View {
                 .buttonStyle(.pressed)
                 .listRowSeparator(.hidden)
             }
-
-            if let running = data.running {
-                Button { workspace.editor = .focus() } label: {
-                    Label("Focusing on \(running.subject)", systemImage: "timer")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.teal)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(.pressed)
-                .listRowSeparator(.hidden)
-                .accessibilityHint("Opens the focus timer")
-            }
-
-            shortcutRow(brief)
 
             if !workspace.health.usingSample, let line = workspace.health.reading.todayLine {
                 Text(line)
@@ -62,6 +59,56 @@ struct TodayView: View {
                     .listRowSeparator(.hidden)
             }
 
+            if !brief.next.isEmpty {
+                DashboardHeader("Later today", expanded: $schedule) {
+                    Button("See plan") {
+                        workspace.calendar.selectedDay = data.now.day
+                        tab = 3
+                    }
+                }
+                if schedule {
+                    ForEach(brief.next.prefix(3)) { event in
+                        TimelineRow(event: event, compact: true)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+                    }
+                }
+            }
+            let remaining = brief.planned.dropFirst()
+            if !remaining.isEmpty {
+                DashboardHeader("Planned today", expanded: $priorities) { }
+                if priorities {
+                    ForEach(remaining.prefix(3)) { task in TaskRow(task: task) }
+                }
+            }
+            DashboardHeader(brief.suggestions.isEmpty ? "Tasks" : "Suggested", expanded: $suggestionsOpen) {
+                Button("View all") { showLibrary = true }.accessibilityIdentifier("viewAllTasks")
+            }
+            if suggestionsOpen {
+                if brief.suggestions.isEmpty {
+                    Button { workspace.editor = .task() } label: {
+                        Label(data.tasks.isEmpty ? "Add your first task" : "Add a task", systemImage: "plus.circle")
+                            .font(.headline).frame(maxWidth: .infinity, minHeight: 48)
+                            .background(Color.command.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+                    }
+                    .buttonStyle(.pressed).foregroundStyle(Color.command)
+                    .accessibilityIdentifier("addFirstTask")
+                    .listRowSeparator(.hidden)
+                }
+                ForEach(brief.suggestions) { task in
+                    HStack(spacing: 4) {
+                        TaskRow(task: task)
+                        Button {
+                            workspace.savePlan(brief.planned + [task], on: data.now, plans: data.plans)
+                        } label: {
+                            Image(systemName: "plus").font(.title3.weight(.medium))
+                                .foregroundStyle(Color.command).frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.pressed)
+                        .accessibilityLabel("Add \(task.title) to today")
+                        .accessibilityIdentifier("addToToday \(task.title)")
+                    }
+                }
+            }
             let pins = ModuleBridge.cards(data, pinnedOnly: true)
             if !pins.isEmpty {
                 Section {
@@ -103,54 +150,6 @@ struct TodayView: View {
                 }
             }
 
-            if !brief.planned.isEmpty {
-                DashboardHeader("Planned today", expanded: $priorities) {
-                    Button("View all") { showLibrary = true }
-                        .accessibilityIdentifier("viewAllTasks")
-                }
-                if priorities {
-                    ForEach(brief.planned.prefix(3)) { task in TaskRow(task: task) }
-                }
-            }
-            if !brief.suggestions.isEmpty || brief.planned.isEmpty {
-                DashboardHeader(brief.suggestions.isEmpty ? "Tasks" : "Suggested", expanded: $suggestionsOpen) {
-                    if brief.planned.isEmpty {
-                        Button("View all") { showLibrary = true }
-                            .accessibilityIdentifier("viewAllTasks")
-                    }
-                }
-                if suggestionsOpen {
-                    if brief.suggestions.isEmpty {
-                        Button { workspace.editor = .task() } label: {
-                            Label(data.tasks.isEmpty ? "Add your first task" : "Add a task", systemImage: "plus.circle.fill")
-                                .font(.headline).foregroundStyle(Color.command)
-                                .frame(maxWidth: .infinity, minHeight: 52)
-                                .background(Color.command.opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
-                        }
-                        .buttonStyle(.pressed)
-                        .accessibilityIdentifier("addFirstTask")
-                        .listRowSeparator(.hidden)
-                    }
-                    ForEach(brief.suggestions) { task in TaskRow(task: task) }
-                }
-            }
-            if !brief.next.isEmpty {
-            DashboardHeader("Today’s agenda", expanded: $schedule) {
-                Button("See plan") {
-                    workspace.calendar.selectedDay = data.now.day
-                    tab = 3
-                }
-            }
-            if schedule {
-                ForEach(brief.next.prefix(3)) { event in
-                    TimelineRow(event: event)
-                        .padding(.horizontal, 10)
-                        .background(event.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
-                        .listRowSeparator(.hidden)
-                }
-            }
-            }
             if !routines.isEmpty {
                 DashboardHeader("Routines", expanded: $routinesOpen) { }
                 if routinesOpen {
@@ -175,41 +174,40 @@ struct TodayView: View {
                 ForEach(brief.pinned) { goal in GoalRow(goal: goal) }
             }
             }
-            weekStrip()
+            let report = WeeklyReport(data, week: data.now.week)
+            if !report.completed.isEmpty || !report.unfinished.isEmpty || !report.overdue.isEmpty || report.actual > 0 {
+                weekStrip(report)
+            }
         }
         .listStyle(.plain)
         .commandScreen()
         .toolbar(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .top, spacing: 0) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(data.now.formatted(.dateTime.weekday(.wide)))
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 4) {
+                    Text(data.now.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
                         .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                    Text(data.now.formatted(.dateTime.month(.abbreviated).day()))
-                        .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                    Text(greeting).font(.title3.bold()).lineLimit(2).minimumScaleFactor(0.8)
-                    if !brief.overdue.isEmpty {
-                        Text("\(brief.overdue.count) overdue").font(.subheadline).foregroundStyle(.red)
-                    }
+                    Spacer(minLength: 0)
+                    Button { showSearch = true } label: {
+                        Label("Search", systemImage: "magnifyingglass").font(.title3.bold()).foregroundStyle(.primary)
+                            .frame(width: 44, height: 44).background(Color(.secondarySystemBackground), in: Circle())
+                            .contentShape(Circle())
+                    }.accessibilityIdentifier("search")
+                    Button { workspace.editor = .settings } label: {
+                        Label("Settings", systemImage: "ellipsis").font(.title3.bold()).foregroundStyle(.primary)
+                            .frame(width: 44, height: 44).background(Color(.secondarySystemBackground), in: Circle())
+                            .contentShape(Circle())
+                    }.accessibilityIdentifier("settings")
+                    Button { workspace.editor = .task() } label: {
+                        Label("New task", systemImage: "plus").font(.title3.weight(.semibold)).foregroundStyle(.white)
+                            .frame(width: 44, height: 44).background(Color.command, in: Circle()).contentShape(Circle())
+                    }.accessibilityIdentifier("newTask")
                 }
-                Spacer(minLength: 8)
-                Button { showSearch = true } label: {
-                    Label("Search", systemImage: "magnifyingglass").font(.title3.bold()).foregroundStyle(.primary)
-                        .frame(width: 44, height: 44).background(Color(.secondarySystemBackground), in: Circle())
-                        .contentShape(Circle())
-                }.accessibilityIdentifier("search")
-                Button { workspace.editor = .settings } label: {
-                    Label("Settings", systemImage: "ellipsis").font(.title3.bold()).foregroundStyle(.primary)
-                        .frame(width: 44, height: 44).background(Color(.secondarySystemBackground), in: Circle())
-                        .contentShape(Circle())
-                }.accessibilityIdentifier("settings")
-                Button { workspace.editor = .task() } label: {
-                    Label("New task", systemImage: "plus").font(.title3.weight(.semibold)).foregroundStyle(.white)
-                        .frame(width: 44, height: 44).background(Color.command, in: Circle()).contentShape(Circle())
-                }.accessibilityIdentifier("newTask")
+                .labelStyle(.iconOnly)
+                Text(greeting).font(.largeTitle.bold()).minimumScaleFactor(0.8).lineLimit(2)
+                    .accessibilityAddTraits(.isHeader)
             }
-            .labelStyle(.iconOnly)
-            .padding(.horizontal, 20).padding(.bottom, 8)
+            .padding(.horizontal, CommandDesign.gutter).padding(.bottom, 8)
             .background(.background)
         }
         .navigationDestination(isPresented: $showLibrary) { TaskLibrary() }
@@ -223,7 +221,7 @@ struct TodayView: View {
         let hour = Calendar.current.component(.hour, from: data.now)
         let hello = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening"
         let name = UserDefaults.standard.string(forKey: "displayName")?.trimmed ?? ""
-        return name.isEmpty ? hello : "\(hello), \(name)."
+        return name.isEmpty ? hello : "\(hello), \(name)"
     }
 
     private func pressure(_ load: DayLoad) -> String {
@@ -232,90 +230,92 @@ struct TodayView: View {
     }
 
     private func hero(_ brief: Briefing) -> some View {
-        let rate = Metrics.fraction(Double(brief.done.count), Double(brief.total))
-        let headline: String
-        if let task = brief.planned.first {
-            headline = "Next up: \(task.title)"
-        } else if brief.total > 0 {
-            headline = "Today’s tasks are done"
-        } else if let event = brief.next.first {
-            headline = event.allDay ? event.title : "\(event.start.formatted(date: .omitted, time: .shortened)) · \(event.title)"
-        } else {
-            headline = brief.suggestions.isEmpty ? "Your day is open" : "Choose today’s tasks"
-        }
-        return HStack(spacing: 14) {
-            if brief.total > 0 && !size.isAccessibilitySize {
-                ZStack {
-                    Ring(value: rate, color: .command, width: 6)
-                    VStack(spacing: 0) {
-                        Text("\(brief.done.count)/\(brief.total)").font(.subheadline.bold())
-                            .lineLimit(1).minimumScaleFactor(0.65)
-                        Text("done").font(.caption2).foregroundStyle(.secondary)
-                    }
-                    .frame(width: 48)
-                }
-                .frame(width: 64, height: 64)
-            }
-            VStack(alignment: .leading, spacing: 8) {
+        let task = brief.planned.first
+        let large = size.isAccessibilitySize
+        return VStack(alignment: .leading, spacing: 8) {
+            Button { showBriefing = true } label: {
                 HStack(spacing: 5) {
-                    Text("Daily briefing")
+                    Text(task == nil ? "DAILY BRIEFING" : "UP NEXT").tracking(1.2)
                     Image(systemName: "chevron.right").font(.caption2.bold())
-                }.font(.subheadline.bold()).foregroundStyle(Color.command)
-                Text(headline).font(.title3.bold()).foregroundStyle(.primary)
-                    .lineLimit(size.isAccessibilitySize ? nil : 2).multilineTextAlignment(.leading)
-                if brief.total > 0 && size.isAccessibilitySize {
-                    Text("\(brief.done.count) of \(brief.total) planned tasks done")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
+                }.font(.caption.bold()).foregroundStyle(.secondary)
             }
-            .padding(.trailing, size.isAccessibilitySize ? 0 : 52)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel("Daily briefing")
+            .accessibilityValue("\(brief.planned.count) tasks left, \(Metrics.duration(brief.focus)) focused")
+            .accessibilityIdentifier("dailyBriefing")
+            if let task {
+                Button { workspace.editor = .task(task) } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(task.title).font(CommandDesign.headline).lineLimit(large ? nil : 2)
+                            .minimumScaleFactor(0.85).multilineTextAlignment(.leading)
+                        Text([Metrics.duration(task.minutes), task.area?.name].compactMap { $0 }.joined(separator: " · "))
+                            .font(.subheadline.weight(.medium)).multilineTextAlignment(.leading)
+                    }
+                }
+                .accessibilityIdentifier("openTask \(task.title)")
+                .padding(.trailing, large ? 0 : 56)
+            } else {
+                Text(brief.total > 0 ? "Today’s tasks are done" : brief.suggestions.isEmpty ? "Your day is open" : "Plan your day")
+                    .font(CommandDesign.headline).padding(.trailing, large ? 0 : 56)
+            }
+            HStack(spacing: 8) {
+                Button {
+                    if data.running == nil, let task {
+                        let timer = FocusViewModel()
+                        timer.selection = task
+                        timer.minutes = min(180, max(5, task.minutes))
+                        timer.start(workspace)
+                    }
+                    workspace.editor = .focus(task)
+                } label: {
+                    Label(data.running != nil ? "View timer" : task == nil ? "Focus timer" : "Start focus",
+                          systemImage: data.running == nil ? "play.fill" : "timer")
+                }
+                .buttonStyle(CommandActionStyle())
+                .accessibilityIdentifier("todayFocus")
+                if let task {
+                    Button { workspace.toggle(task, in: data) } label: {
+                        Image(systemName: "checkmark").font(.headline).foregroundStyle(Color.command)
+                            .frame(width: 44, height: 44).background(.background, in: Circle())
+                    }
+                    .accessibilityLabel("Complete \(task.title)")
+                }
+            }.padding(.top, 8)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, minHeight: 128, alignment: .leading)
+        .buttonStyle(.pressed)
+        .padding(20)
+        .frame(maxWidth: .infinity, minHeight: 184, alignment: .leading)
         .background {
-            BriefingArt().opacity(size.isAccessibilitySize ? 0.28 : 1)
-            LinearGradient(colors: [Color(.systemBackground).opacity(0.94), Color(.systemBackground).opacity(0.72), Color(.systemBackground).opacity(0.04)],
+            BriefingArt(date: data.now)
+            LinearGradient(colors: [Color(uiColor: .systemBackground).opacity(0.58),
+                                    Color(uiColor: .systemBackground).opacity(0.42), .clear],
                            startPoint: .leading, endPoint: .trailing)
+            if large { Color(uiColor: .systemBackground).opacity(0.72) }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Daily briefing. \(headline). \(brief.done.count) of \(brief.total) planned tasks done. \(Metrics.duration(brief.focus)) focus. \(Metrics.duration(brief.load.available)) available.")
-        .accessibilityIdentifier("dailyBriefing")
-        .accessibilityHint("Opens the daily briefing")
+        .clipShape(RoundedRectangle(cornerRadius: CommandDesign.cardRadius))
     }
 
     private func shortcutRow(_ brief: Briefing) -> some View {
-        let taskRate = Metrics.fraction(Double(brief.done.count), Double(brief.total))
-        let focusRate = Metrics.fraction(Double(brief.focus), Double(max(target, 1)))
-        let openRate = Metrics.fraction(Double(brief.load.available), Double(max(brief.load.workable, 1)))
-        let columns = size.isAccessibilitySize ? 1 : 3
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
+        let count = brief.planned.count
+        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 0))
+        return layout {
             Button { workspace.editor = .dayPlan } label: {
-                TodayCard(title: "Plan my day", detail: "\(brief.total) planned",
-                          symbol: "list.bullet.clipboard", tint: .command, progress: taskRate)
+                Label(count == 0 ? "Plan my day" : count == 1 ? "1 task left" : "\(count) tasks left", systemImage: "checkmark.square")
+                    .frame(maxWidth: .infinity, minHeight: 44)
             }
             .accessibilityIdentifier("planMyDay")
             .accessibilityLabel("Plan my day, \(brief.total) planned")
-            Button { workspace.editor = .focus() } label: {
-                TodayCard(title: data.running == nil ? "Focus" : "Focusing", detail: Metrics.duration(brief.focus),
-                          symbol: "timer", tint: .teal, progress: focusRate)
-            }
-            .accessibilityHint("Opens the focus timer")
+            if !size.isAccessibilitySize { Divider().frame(height: 22) }
             Button { showCapacity = true } label: {
-                TodayCard(title: "Open time", detail: Metrics.duration(brief.load.available),
-                          symbol: "clock", tint: .orange, progress: openRate)
+                Label("\(Metrics.duration(brief.load.available)) open", systemImage: "clock")
+                    .frame(maxWidth: .infinity, minHeight: 44)
             }
             .accessibilityIdentifier("openTime")
-            .accessibilityHint("Shows how open time is calculated")
         }
-        .buttonStyle(.pressed)
-        .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
-        .listRowSeparator(.hidden)
+        .font(.subheadline.weight(.semibold)).buttonStyle(.pressed)
+        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 0, trailing: 16))
     }
 
-    private func weekStrip() -> some View {
-        let report = WeeklyReport(data, week: data.now.week)
+    private func weekStrip(_ report: WeeklyReport) -> some View {
         let open = report.unfinished.count + report.overdue.count
         let rate = Metrics.fraction(Double(report.completed.count), Double(report.completed.count + open))
         let span = data.now.week
@@ -347,30 +347,6 @@ struct TodayView: View {
     }
 }
 
-private struct TodayCard: View {
-    let title: String
-    let detail: String
-    let symbol: String
-    let tint: Color
-    let progress: Double
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(tint)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.tertiary)
-            }
-            Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
-            Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            ProgressView(value: progress).tint(tint)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 104, alignment: .leading)
-        .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .accessibilityElement(children: .combine)
-    }
-}
-
 private struct DashboardHeader<Action: View>: View {
     let title: String
     @Binding var expanded: Bool
@@ -386,7 +362,7 @@ private struct DashboardHeader<Action: View>: View {
                 withAnimation(.snappy) { expanded.toggle() }
             } label: {
                 HStack(spacing: 8) {
-                    Text(title).font(.title3.bold()).foregroundStyle(.primary)
+                    Text(title).font(CommandDesign.sectionTitle).foregroundStyle(.primary)
                     Image(systemName: "chevron.right").font(.caption.bold()).rotationEffect(.degrees(expanded ? 90 : 0))
                         .foregroundStyle(.secondary)
                 }.frame(minHeight: 44)

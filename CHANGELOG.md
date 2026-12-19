@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0 — Today preview
+
+- Today shows the next planned task once, with its estimate, area, and actions for focus and completion. Start focus uses the estimate within the timer’s 5–180 minute range.
+- The task count opens the day planner. Tap the plus beside a suggestion to add it to the current plan. The agenda lists the next three commitments.
+- Shared colors, typography, button styles and spacing support the updated dashboard. The landscape follows local time and appearance.
+
+
 ## 1.9 — Today and Capture preview
 
 - Today separates planned work from suggested tasks. Plan my day and Today use the same suggestions. Tap the briefing for details or add a first task from the empty list.

@@ -213,11 +213,19 @@ import XCTest
         app.tabBars.buttons["Plan"].tap()
         XCTAssertTrue(app.buttons["planMenu"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["Open time"].waitForExistence(timeout: 5))
-        app.buttons["planMenu"].tap()
-        XCTAssertTrue(app.buttons["timelineToggle"].waitForExistence(timeout: 5))
-        app.buttons["timelineToggle"].tap()
+        let picker = app.segmentedControls
+        picker.buttons["Week"].tap()
+        XCTAssertTrue(picker.buttons["Week"].isSelected)
+        picker.buttons["Timeline"].tap()
+        XCTAssertTrue(picker.buttons["Timeline"].isSelected)
+        snapshot("Timeline")
+        picker.buttons["Day"].tap()
         app.tabBars.buttons["Review"].tap()
         XCTAssertTrue(app.staticTexts["What did I accomplish?"].waitForExistence(timeout: 8))
+        snapshot("Empty review")
+        app.buttons["reviewPlan"].tap()
+        XCTAssertTrue(app.buttons["planMenu"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Review"].tap()
         let detail = app.buttons["moreDetail"]
         if !detail.waitForExistence(timeout: 2) { app.swipeUp() }
         XCTAssertTrue(detail.waitForExistence(timeout: 5))
@@ -236,6 +244,27 @@ import XCTest
         XCTAssertTrue(app.buttons["planMyDay"].waitForExistence(timeout: 5))
         app.tabBars.buttons["Capture"].tap()
         XCTAssertTrue(app.textFields["captureText"].waitForExistence(timeout: 5))
+    }
+
+    func testWorkspaceProgressAndReview() {
+        app.buttons["settings"].tap()
+        let load = app.buttons["loadExamples"]
+        if !load.waitForExistence(timeout: 2) { app.swipeUp() }
+        load.tap()
+        app.buttons["Load"].tap()
+        app.buttons["Done"].tap()
+        app.tabBars.buttons["Workspace"].tap()
+        let project = app.buttons["openModule projects"]
+        XCTAssertTrue(project.waitForExistence(timeout: 8))
+        snapshot("Workspace")
+        XCTAssertTrue(project.label.contains("1 of 3 milestones"), project.label)
+        app.tabBars.buttons["Plan"].tap()
+        XCTAssertTrue(app.buttons["planMenu"].waitForExistence(timeout: 5))
+        snapshot("Plan")
+        app.tabBars.buttons["Review"].tap()
+        XCTAssertTrue(app.staticTexts["What did I accomplish?"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["reviewPlan"].exists)
+        snapshot("Review")
     }
 
     func testWorkspaceModuleSettingsPersist() {

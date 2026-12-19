@@ -126,7 +126,7 @@ struct CommandTabs: View {
                 NavigationStack { PlanView() }
             }
             Tab("Review", systemImage: "chart.bar.fill", value: 4) {
-                NavigationStack { ReviewView() }
+                NavigationStack { ReviewView(tab: $tab) }
             }
         }
         }

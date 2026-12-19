@@ -3,9 +3,10 @@ import SwiftUI
 struct PlanView: View {
     @Environment(\.records) private var data
     @Environment(Workspace.self) private var workspace
-    @State private var weekly = false
+    private enum Mode { case day, week, timeline }
+    @State private var mode: Mode = .day
+    private var weekly: Bool { mode == .week }
     @State private var picking = false
-    @State private var timeline = false
     @State private var showAvailability = false
     @State private var showCalendar = false
     @State private var showRoutines = false
@@ -98,9 +99,10 @@ struct PlanView: View {
                 moreMenu
                 addMenu
             }
-            Picker("Range", selection: $weekly) {
-                Text("Day").tag(false)
-                Text("Week").tag(true)
+            Picker("Plan view", selection: $mode) {
+                Text("Day").tag(Mode.day)
+                Text("Week").tag(Mode.week)
+                Text("Timeline").tag(Mode.timeline)
             }
             .pickerStyle(.segmented)
             weekStrip
@@ -128,7 +130,7 @@ struct PlanView: View {
                 }
                 .buttonStyle(.pressed)
             }
-            if timeline {
+            if mode == .timeline {
                 DayTimeline(day: selected.day, events: data.agenda(selected.day), planned: data.tasks)
                     .padding(16)
                     .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -139,12 +141,10 @@ struct PlanView: View {
 
     private var moreMenu: some View {
         Menu {
-            Button("Today") { workspace.calendar.selectedDay = data.now.day; weekly = false }
+            Button("Today") { workspace.calendar.selectedDay = data.now.day; if weekly { mode = .day } }
             Button("Previous week") { move(-7) }
             Button("Next week") { move(7) }
             Button(picking ? "Hide calendar" : "Choose date") { picking.toggle() }
-            Button(timeline ? "Hide timeline" : "Show timeline") { timeline.toggle() }
-                .accessibilityIdentifier("timelineToggle")
             Button("Availability") { showAvailability = true }
                 .accessibilityIdentifier("planAvailability")
             Button("Apple Calendar") { showCalendar = true }
@@ -181,7 +181,7 @@ struct PlanView: View {
                 let chosen = day == selected.day
                 Button {
                     workspace.calendar.selectedDay = day
-                    weekly = false
+                    if weekly { mode = .day }
                 } label: {
                     VStack(spacing: 6) {
                         Text(day.formatted(.dateTime.weekday(.narrow)))

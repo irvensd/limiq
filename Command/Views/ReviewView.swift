@@ -4,6 +4,7 @@ import Charts
 struct ReviewView: View {
     @Environment(\.records) private var data
     @Environment(Workspace.self) private var workspace
+    @Binding var tab: Int
     @State private var offset = 0
 
     var body: some View {
@@ -21,102 +22,83 @@ struct ReviewView: View {
                 }.labelStyle(.iconOnly).buttonStyle(.borderless).padding(.vertical, 6)
             }
             Section {
-                HStack(spacing: 18) {
-                    let open = report.unfinished.count + report.overdue.count
-                    let rate = Metrics.fraction(Double(report.completed.count), Double(report.completed.count + open))
-                    ZStack {
-                        Ring(value: rate, color: .command, width: 8)
-                        Text(rate, format: .percent.precision(.fractionLength(0))).font(.subheadline.bold())
-                    }
-                    .frame(width: 72, height: 72)
-                    .accessibilityLabel("\(report.completed.count) of \(report.completed.count + open) finished")
-                    VStack(alignment: .leading, spacing: 6) {
-                        if report.completed.isEmpty {
-                            Text("Nothing completed this week.").foregroundStyle(.secondary)
-                        } else {
-                            Text("\(report.completed.count) completed").font(.subheadline.weight(.medium))
-                            ForEach(report.completed.prefix(3)) { Text($0.title).font(.subheadline) }
-                        }
-                    }
-                }
-                Chart(Array(0..<7), id: \.self) { index in
-                    BarMark(
-                        x: .value("Day", index),
-                        y: .value("Tasks", report.counts[index])
-                    )
-                    .foregroundStyle(Color.command)
-                }
-                .chartYAxisLabel("Tasks")
-                .chartXAxis {
-                    AxisMarks(values: Array(0..<7)) { value in
-                        AxisValueLabel {
-                            if let index = value.as(Int.self) {
-                                Text(week.start.days(index), format: .dateTime.weekday(.narrow))
+                if report.completed.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Label(offset == 0 ? "No completed tasks yet" : "No tasks completed that week",
+                              systemImage: "checkmark.circle").font(.headline)
+                        if offset == 0 {
+                            Button {
+                                workspace.calendar.selectedDay = data.now.day
+                                tab = 3
+                            } label: {
+                                Label("Open Plan", systemImage: "calendar")
+                                    .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                                    .background(Color.command.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
                             }
+                            .buttonStyle(.borderless).accessibilityIdentifier("reviewPlan")
+                        }
+                    }.padding(.vertical, 6)
+                } else {
+                    completionSummary(report, week: week)
+                }
+            } header: { Text("What did I accomplish?") }
+            let hasTime = report.planned > 0 || report.scheduled > 0 || report.actual > 0
+            let weekWorkouts = data.workouts.filter { week.includes($0.start) }
+            let activity = ActivityMath.summarize(programs: data.programs.map(\.weekdays), logged: data.workouts.map(\.start), imported: workspace.health.reading.workouts, interval: week)
+            let delivered = data.deliveries.filter { week.includes($0.date) }
+            if hasTime || !report.allocation.isEmpty || activity.planned > 0 || !weekWorkouts.isEmpty || activity.imported > 0 || !delivered.isEmpty {
+                Section {
+                    if !report.allocation.isEmpty {
+
+                        Chart(Array(report.allocation.enumerated()), id: \.offset) { item in
+                            let entry = item.element
+                            BarMark(x: .value("Minutes", entry.minutes), y: .value("Area", entry.name))
+                                .foregroundStyle(Color.palette[entry.color % Color.palette.count])
+                        }
+                        .chartXAxisLabel("Minutes")
+                        .frame(height: CGFloat(report.allocation.count) * 32 + 24)
+                    }
+                    if hasTime {
+                        LabeledContent("Estimated work", value: Metrics.duration(report.planned))
+                        LabeledContent("Scheduled time", value: Metrics.duration(report.scheduled))
+                        LabeledContent("Measured focus", value: Metrics.duration(report.actual))
+                    }
+                    if activity.planned > 0 {
+                        LabeledContent("Planned workouts", value: "\(activity.planned)")
+                    }
+                    if !weekWorkouts.isEmpty {
+                        LabeledContent("Logged workouts", value: "\(weekWorkouts.count)")
+                        LabeledContent("Training volume", value: TrainingPlan.volume(data.sets.filter { set in weekWorkouts.contains { $0.id == set.sessionID } }).formatted(.number.precision(.fractionLength(0))))
+                    }
+                    if activity.imported > 0 {
+                        LabeledContent("Apple Health workouts", value: "\(activity.imported)")
+                        if let minutes = activity.importedMinutes {
+                            LabeledContent("Apple Health duration", value: Metrics.duration(minutes))
                         }
                     }
-                }
-                .chartYAxis { AxisMarks(position: .leading) }
-                .frame(height: 150)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(accomplished(report, week: week))
-            } header: { Text("What did I accomplish?") } footer: {
-                Text("The ring is finished work against work still due this week. The chart counts tasks completed on each day, including days with none.")
-            }
-            Section {
-                if report.allocation.isEmpty {
-                    EmptyNote(title: "No time blocks were recorded this week.", symbol: "calendar")
-                } else {
-                    Chart(Array(report.allocation.enumerated()), id: \.offset) { item in
-                        let entry = item.element
-                        BarMark(x: .value("Minutes", entry.minutes), y: .value("Area", entry.name))
-                            .foregroundStyle(Color.palette[entry.color % Color.palette.count])
+                    if !delivered.isEmpty {
+                        LabeledContent("Sermons delivered", value: "\(delivered.count)")
                     }
-                    .chartXAxisLabel("Minutes")
-                    .frame(height: CGFloat(report.allocation.count) * 32 + 24)
-                }
-                LabeledContent("Estimated work", value: Metrics.duration(report.planned))
-                LabeledContent("Scheduled time", value: Metrics.duration(report.scheduled))
-                LabeledContent("Measured focus", value: Metrics.duration(report.actual))
-                let weekWorkouts = data.workouts.filter { week.includes($0.start) }
-                let activity = ActivityMath.summarize(programs: data.programs.map(\.weekdays), logged: data.workouts.map(\.start), imported: workspace.health.reading.workouts, interval: week)
-                let delivered = data.deliveries.filter { week.includes($0.date) }
-                if activity.planned > 0 {
-                    LabeledContent("Planned workouts", value: "\(activity.planned)")
-                }
-                if !weekWorkouts.isEmpty {
-                    LabeledContent("Logged workouts", value: "\(weekWorkouts.count)")
-                    LabeledContent("Training volume", value: TrainingPlan.volume(data.sets.filter { set in weekWorkouts.contains { $0.id == set.sessionID } }).formatted(.number.precision(.fractionLength(0))))
-                }
-                if activity.imported > 0 {
-                    LabeledContent("Apple Health workouts", value: "\(activity.imported)")
-                    if let minutes = activity.importedMinutes {
-                        LabeledContent("Apple Health duration", value: Metrics.duration(minutes))
-                    }
-                }
-                if !delivered.isEmpty {
-                    LabeledContent("Sermons delivered", value: "\(delivered.count)")
-                }
-            } header: { Text("Where did my time go?") } footer: {
-                Text("Estimated work is the guess on tasks due this week. Scheduled time is blocks on the plan. Measured focus is time you recorded. Planned workouts, logged workouts, Apple Health workouts, and delivered sermons stay beside that and out of the task ring.")
+                } header: { Text("Where did my time go?") }
             }
-            Section {
-                if report.overdue.isEmpty && report.unfinished.isEmpty && report.neglectedGoals.isEmpty {
-                    Text("Nothing is waiting.").foregroundStyle(.secondary)
-                }
-                if !report.overdue.isEmpty {
-                    Text("\(report.overdue.count) overdue").font(.subheadline.bold())
-                    ForEach(report.overdue.prefix(3)) { TaskRow(task: $0) }
-                }
-                if !report.unfinished.isEmpty {
-                    Text("\(report.unfinished.count) still due this week").font(.subheadline.bold())
-                    ForEach(report.unfinished.prefix(3)) { TaskRow(task: $0) }
-                }
-                if !report.neglectedGoals.isEmpty {
-                    ForEach(report.neglectedGoals.prefix(3)) { GoalRow(goal: $0) }
-                }
-                NavigationLink("Plan the unfinished work") { WeeklyPlanView(report: report) }
-            } header: { Text("What needs attention next?") }
+            if !report.overdue.isEmpty || !report.unfinished.isEmpty || !report.neglectedGoals.isEmpty {
+                Section {
+                    if !report.overdue.isEmpty {
+                        Text("\(report.overdue.count) overdue").font(.subheadline.bold())
+                        ForEach(report.overdue.prefix(3)) { TaskRow(task: $0) }
+                    }
+                    if !report.unfinished.isEmpty {
+                        Text("\(report.unfinished.count) still due this week").font(.subheadline.bold())
+                        ForEach(report.unfinished.prefix(3)) { TaskRow(task: $0) }
+                    }
+                    if !report.neglectedGoals.isEmpty {
+                        ForEach(report.neglectedGoals.prefix(3)) { GoalRow(goal: $0) }
+                    }
+                    if !report.overdue.isEmpty || !report.unfinished.isEmpty {
+                        NavigationLink("Plan the unfinished work") { WeeklyPlanView(report: report) }
+                    }
+                } header: { Text("What needs attention next?") }
+            }
             let pins = ModuleBridge.cards(data, pinnedOnly: true)
             if !pins.isEmpty {
                 Section("Workspace") {
@@ -135,6 +117,44 @@ struct ReviewView: View {
         .toolbar {
             if offset != 0 { Button("This week") { offset = 0 } }
         }
+    }
+
+    @ViewBuilder private func completionSummary(_ report: WeeklyReport, week: DateInterval) -> some View {
+        HStack(spacing: 18) {
+            let open = report.unfinished.count + report.overdue.count
+            let rate = Metrics.fraction(Double(report.completed.count), Double(report.completed.count + open))
+            ZStack {
+                Ring(value: rate, color: .command, width: 8)
+                Text(rate, format: .percent.precision(.fractionLength(0))).font(.subheadline.bold())
+            }
+            .frame(width: 72, height: 72)
+            .accessibilityLabel("\(report.completed.count) of \(report.completed.count + open) finished")
+            VStack(alignment: .leading, spacing: 6) {
+                Text("\(report.completed.count) completed").font(.subheadline.weight(.medium))
+                ForEach(report.completed.prefix(3)) { Text($0.title).font(.subheadline) }
+            }
+        }
+        Chart(Array(0..<7), id: \.self) { index in
+            BarMark(
+                x: .value("Day", index),
+                y: .value("Tasks", report.counts[index])
+            )
+            .foregroundStyle(Color.command)
+        }
+        .chartYAxisLabel("Tasks")
+        .chartXAxis {
+            AxisMarks(values: Array(0..<7)) { value in
+                AxisValueLabel {
+                    if let index = value.as(Int.self) {
+                        Text(week.start.days(index), format: .dateTime.weekday(.narrow))
+                    }
+                }
+            }
+        }
+        .chartYAxis { AxisMarks(position: .leading) }
+        .frame(height: 150)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accomplished(report, week: week))
     }
 
     private func accomplished(_ report: WeeklyReport, week: DateInterval) -> String {

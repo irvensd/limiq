@@ -27,11 +27,6 @@ struct WorkspaceHome: View {
         let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: size.isAccessibilitySize ? 1 : 2)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Workspace").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                    Text("Your hubs for long-term work, growth, and ideas.")
-                        .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
                 LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(modules) { id in
                         NavigationLink { ModuleScreen(id: id) } label: { hubCard(id) }
@@ -62,14 +57,8 @@ struct WorkspaceHome: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "mountain.2.fill")
-                    .font(.footnote.weight(.bold)).foregroundStyle(.white)
-                    .frame(width: 32, height: 32)
-                    .background(Color.command, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                Text("Command").font(.title3.bold())
-            }
-            .accessibilityElement(children: .combine)
+            Text("Workspace").font(.largeTitle.bold()).minimumScaleFactor(0.72)
+                .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             Button { showSearch = true } label: {
                 Image(systemName: "magnifyingglass").font(.title3.bold()).foregroundStyle(.primary)
@@ -107,7 +96,7 @@ struct WorkspaceHome: View {
 
     private func folderCard(_ hub: CustomWorkspace) -> some View {
         let tint = Color.palette[hub.colorIndex % Color.palette.count]
-        let names = ["Title"] + hub.fields.map(\.name)
+        let count = data.entries.filter { $0.workspaceID == hub.id }.count
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top) {
                 Image(systemName: hub.symbol)
@@ -119,7 +108,7 @@ struct WorkspaceHome: View {
                     .padding(.top, 4)
             }
             Text(hub.name).font(.headline).foregroundStyle(.primary)
-            Text(names.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
+            Text(count == 1 ? "1 entry" : "\(count) entries").font(.subheadline).foregroundStyle(.secondary)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -130,8 +119,48 @@ struct WorkspaceHome: View {
         .accessibilityElement(children: .combine)
     }
 
+    private func summary(_ id: ModuleID) -> (String, Double?) {
+        switch id {
+        case .projects:
+            let projects = data.projects.filter { $0.status == .active && $0.area?.archived != true }
+            let steps = projects.flatMap(\.milestones)
+            let done = steps.filter(\.done).count
+            let overdue = data.deadlines.filter { $0.project != nil && $0.due! < data.now }.count
+            if overdue > 0 { return ("\(overdue) overdue · \(projects.count) active", nil) }
+            if !steps.isEmpty {
+                return ("\(done) of \(steps.count) milestones", Double(done) / Double(steps.count))
+            }
+            if !projects.isEmpty { return ("\(projects.count) active", nil) }
+        case .goals:
+            let goals = data.activeGoals
+            if let goal = goals.first(where: \.pinned) ?? goals.first {
+                return ("\(goal.title) · \(goal.progress.formatted(.percent.precision(.fractionLength(0))))", goal.progress)
+            }
+        case .training:
+            if let next = TrainingPlan.upcoming(data) {
+                return ("\(next.title) · \(next.when.formatted(.dateTime.weekday().hour().minute()))", nil)
+            }
+            if !data.workouts.isEmpty { return ("\(data.workouts.count) workouts logged", nil) }
+        case .routines:
+            let today = data.routines.filter { Routines.occurs($0, on: data.now) }
+            if !today.isEmpty {
+                let done = today.filter { Routines.isComplete($0, on: data.now, logs: data.logs) }.count
+                return ("\(done) of \(today.count) today", Double(done) / Double(today.count))
+            }
+            if !data.routines.isEmpty { return ("None scheduled today", nil) }
+        case .notes:
+            let notes = data.openInbox.filter { $0.kind == .note || $0.kind == .idea }
+            if !notes.isEmpty { return ("\(notes.count) saved", nil) }
+        case .sermon:
+            let count = data.sermons.filter { $0.stage != .delivered }.count
+            if count > 0 { return ("\(count) in progress", nil) }
+        }
+        return (id.homeDetail, nil)
+    }
+
     private func hubCard(_ id: ModuleID) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let (detail, progress) = summary(id)
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top) {
                 Image(systemName: id.symbol)
                     .font(.body.weight(.semibold)).foregroundStyle(id.tint)
@@ -142,13 +171,13 @@ struct WorkspaceHome: View {
                     .padding(.top, 4)
             }
             Text(id.title).font(.headline).foregroundStyle(.primary)
-            Text(id.homeDetail).font(.subheadline).foregroundStyle(.secondary)
+            Text(detail).font(.subheadline).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if let progress { ProgressView(value: progress).tint(id.tint).accessibilityHidden(true) }
         }
         .padding(14)
         .frame(maxWidth: .infinity, minHeight: 156, alignment: .topLeading)
-        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.primary.opacity(0.06)))
+        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 20))
         .accessibilityElement(children: .combine)
     }
 }

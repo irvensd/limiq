@@ -1,47 +1,37 @@
 import SwiftUI
-import Charts
 
 struct ReviewView: View {
     @Environment(\.records) private var data
     @Environment(Workspace.self) private var workspace
     @Binding var tab: Int
     @State private var offset = 0
+    @State private var selectedDay: Int?
 
     var body: some View {
         let week = data.now.days(offset * 7).week
         let report = WeeklyReport(data, week: week)
         List {
-            Section {
-                HStack {
-                    Button("Previous week", systemImage: "chevron.left") { offset -= 1 }
-                    Spacer()
-                    Text(week.start..<week.end.addingTimeInterval(-1), format: .interval.month(.abbreviated).day())
-                        .font(.headline).foregroundStyle(.primary)
-                    Spacer()
-                    Button("Next week", systemImage: "chevron.right") { offset += 1 }.disabled(offset == 0)
-                }.labelStyle(.iconOnly).buttonStyle(.borderless).padding(.vertical, 6)
-            }
+            Text("Review").font(CommandDesign.pageTitle).accessibilityAddTraits(.isHeader)
+                .listRowSeparator(.hidden)
             Section {
                 if report.completed.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         Label(offset == 0 ? "No completed tasks yet" : "No tasks completed that week",
-                              systemImage: "checkmark.circle").font(.headline)
+                              systemImage: "checkmark.circle").font(.title2)
                         if offset == 0 {
                             Button {
                                 workspace.calendar.selectedDay = data.now.day
                                 tab = 3
                             } label: {
                                 Label("Open Plan", systemImage: "calendar")
-                                    .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
-                                    .background(Color.command.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
                             }
-                            .buttonStyle(.borderless).accessibilityIdentifier("reviewPlan")
+                            .buttonStyle(CommandActionStyle()).accessibilityIdentifier("reviewPlan")
                         }
                     }.padding(.vertical, 6)
                 } else {
                     completionSummary(report, week: week)
                 }
-            } header: { Text("What did I accomplish?") }
+            } header: { Text("What did I accomplish?").font(CommandDesign.sectionTitle).foregroundStyle(Color(uiColor: .label)) }
             let hasTime = report.planned > 0 || report.scheduled > 0 || report.actual > 0
             let weekWorkouts = data.workouts.filter { week.includes($0.start) }
             let activity = ActivityMath.summarize(programs: data.programs.map(\.weekdays), logged: data.workouts.map(\.start), imported: workspace.health.reading.workouts, interval: week)
@@ -50,13 +40,22 @@ struct ReviewView: View {
                 Section {
                     if !report.allocation.isEmpty {
 
-                        Chart(Array(report.allocation.enumerated()), id: \.offset) { item in
-                            let entry = item.element
-                            BarMark(x: .value("Minutes", entry.minutes), y: .value("Area", entry.name))
-                                .foregroundStyle(Color.palette[entry.color % Color.palette.count])
-                        }
-                        .chartXAxisLabel("Minutes")
-                        .frame(height: CGFloat(report.allocation.count) * 32 + 24)
+                        VStack(alignment: .leading, spacing: 16) {
+                            Text("Scheduled by area").font(.subheadline).foregroundStyle(.secondary)
+                            ForEach(Array(report.allocation.enumerated()), id: \.offset) { _, area in
+                                VStack(spacing: 6) {
+                                    HStack {
+                                        Circle().fill(Color.palette[area.color % Color.palette.count])
+                                            .frame(width: 8, height: 8)
+                                        Text(area.name)
+                                        Spacer()
+                                        Text(Metrics.duration(area.minutes)).monospacedDigit()
+                                    }.font(.subheadline)
+                                    ProgressView(value: Double(area.minutes), total: Double(report.allocation.first?.minutes ?? 1))
+                                        .tint(.command).accessibilityHidden(true)
+                                }.accessibilityElement(children: .combine)
+                            }
+                        }.padding(.vertical, 10)
                     }
                     if hasTime {
                         LabeledContent("Estimated work", value: Metrics.duration(report.planned))
@@ -79,7 +78,7 @@ struct ReviewView: View {
                     if !delivered.isEmpty {
                         LabeledContent("Sermons delivered", value: "\(delivered.count)")
                     }
-                } header: { Text("Where did my time go?") }
+                } header: { Text("Where did my time go?").font(CommandDesign.sectionTitle).foregroundStyle(Color(uiColor: .label)) }
             }
             if !report.overdue.isEmpty || !report.unfinished.isEmpty || !report.neglectedGoals.isEmpty {
                 Section {
@@ -97,7 +96,7 @@ struct ReviewView: View {
                     if !report.overdue.isEmpty || !report.unfinished.isEmpty {
                         NavigationLink("Plan the unfinished work") { WeeklyPlanView(report: report) }
                     }
-                } header: { Text("What needs attention next?") }
+                } header: { Text("What needs attention next?").font(CommandDesign.sectionTitle).foregroundStyle(Color(uiColor: .label)) }
             }
             let pins = ModuleBridge.cards(data, pinnedOnly: true)
             if !pins.isEmpty {
@@ -112,57 +111,95 @@ struct ReviewView: View {
                     .accessibilityIdentifier("moreDetail")
             }
         }
+        .onChange(of: offset) { selectedDay = nil }
         .commandScreen()
-        .navigationTitle("Review")
+        .listStyle(.plain)
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if offset != 0 { Button("This week") { offset = 0 } }
+            CommandDate(title: (week.start..<week.end.addingTimeInterval(-1)).formatted(.interval.month(.abbreviated).day()))
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button("Previous week", systemImage: "chevron.left") { offset -= 1 }
+                if offset != 0 { Button("This week") { offset = 0 } }
+                Button("Next week", systemImage: "chevron.right") { offset += 1 }.disabled(offset == 0)
+            }
         }
     }
 
     @ViewBuilder private func completionSummary(_ report: WeeklyReport, week: DateInterval) -> some View {
-        HStack(spacing: 18) {
-            let open = report.unfinished.count + report.overdue.count
-            let rate = Metrics.fraction(Double(report.completed.count), Double(report.completed.count + open))
-            ZStack {
-                Ring(value: rate, color: .command, width: 8)
-                Text(rate, format: .percent.precision(.fractionLength(0))).font(.subheadline.bold())
-            }
-            .frame(width: 72, height: 72)
-            .accessibilityLabel("\(report.completed.count) of \(report.completed.count + open) finished")
-            VStack(alignment: .leading, spacing: 6) {
-                Text("\(report.completed.count) completed").font(.subheadline.weight(.medium))
-                ForEach(report.completed.prefix(3)) { Text($0.title).font(.subheadline) }
-            }
-        }
-        Chart(Array(0..<7), id: \.self) { index in
-            BarMark(
-                x: .value("Day", index),
-                y: .value("Tasks", report.counts[index])
-            )
-            .foregroundStyle(Color.command)
-        }
-        .chartYAxisLabel("Tasks")
-        .chartXAxis {
-            AxisMarks(values: Array(0..<7)) { value in
-                AxisValueLabel {
-                    if let index = value.as(Int.self) {
-                        Text(week.start.days(index), format: .dateTime.weekday(.narrow))
-                    }
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("\(report.completed.count) completed").font(CommandDesign.headline)
+                Spacer()
+                if selectedDay != nil {
+                    Button("All week") { selectedDay = nil }
+                        .font(.subheadline).buttonStyle(.plain).foregroundStyle(Color.command)
+                        .frame(minHeight: 44)
+                }
+            }.frame(minHeight: 44)
+            CompletionChart(counts: report.counts, start: week.start, selection: $selectedDay)
+            if let selectedDay {
+                let day = week.start.days(selectedDay)
+                Text(day.formatted(.dateTime.weekday(.wide).month().day()))
+                    .font(.subheadline.weight(.medium)).accessibilityIdentifier("reviewDay")
+                if report.counts[selectedDay] == 0 {
+                    Text("No tasks completed").foregroundStyle(.secondary)
+                }
+                ForEach(report.completed.filter { $0.completed?.day == day.day }) { task in
+                    Label(task.title, systemImage: "checkmark").font(.subheadline)
+                }
+            } else {
+                ForEach(report.completed.prefix(3)) { task in
+                    Label(task.title, systemImage: "checkmark").font(.subheadline)
                 }
             }
-        }
-        .chartYAxis { AxisMarks(position: .leading) }
-        .frame(height: 150)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accomplished(report, week: week))
+        }.padding(.vertical, 8)
     }
+}
 
-    private func accomplished(_ report: WeeklyReport, week: DateInterval) -> String {
-        let days = (0..<7).map { index in
-            let day = week.start.days(index).formatted(.dateTime.weekday(.wide))
-            return "\(day) \(report.counts[index])"
-        }.joined(separator: ", ")
-        return "\(report.completed.count) completed. \(days)"
+private struct CompletionChart: View {
+    let counts: [Int]
+    let start: Date
+    @Binding var selection: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let peak = max(1, counts.max() ?? 1)
+        HStack(spacing: 0) {
+            ForEach(0..<7, id: \.self) { index in
+                let day = start.days(index)
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                        selection = selection == index ? nil : index
+                    }
+                } label: {
+                    VStack {
+                        Text(counts[index], format: .number).font(.subheadline.weight(.medium))
+                        GeometryReader { bounds in
+                            let ratio = CGFloat(counts[index]) / CGFloat(peak)
+                            ZStack(alignment: .bottom) {
+                                RoundedRectangle(cornerRadius: 7).fill(Color.secondary.opacity(0.12))
+                                if counts[index] > 0 {
+                                    RoundedRectangle(cornerRadius: 7)
+                                        .fill(Color.command.opacity(selection == nil || selection == index ? 1 : 0.3))
+                                        .frame(height: max(2, bounds.size.height * ratio))
+                                }
+                            }
+                            .frame(width: bounds.size.width * 0.58, height: bounds.size.height)
+                            .frame(maxWidth: .infinity)
+                        }
+                        Text(day, format: .dateTime.weekday(.abbreviated)).font(.caption)
+                    }
+                    .foregroundStyle(selection == index ? Color.command : Color.primary)
+                    .frame(maxWidth: .infinity).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("reviewDay \(index)")
+                .accessibilityLabel(day.formatted(date: .complete, time: .omitted))
+                .accessibilityValue("\(counts[index]) completed")
+                .accessibilityAddTraits(selection == index ? .isSelected : [])
+            }
+        }.dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .frame(height: 148)
     }
 }
 

@@ -902,7 +902,7 @@ final class LifeInput {
             titles.insert(normalized(task.title))
             keys.insert("task-\(task.id.uuidString)")
         }
-        for event in brief.next.prefix(3) {
+        for event in brief.next {
             titles.insert(normalized(event.title))
             keys.insert(Self.key(for: event))
         }
@@ -941,12 +941,6 @@ private struct TaskSource: TodaySource {
         for task in input.data.tasks where task.open {
             guard let planned = task.planned, planned.day == input.data.now.day else { continue }
             rows.append(contentsOf: row(input, task, role: .scheduled, when: planned))
-        }
-        for event in input.brief.next.dropFirst(3) {
-            let key = LifeInput.key(for: event)
-            guard input.claim(key: key, title: event.title) else { continue }
-            let target: LifeTarget = event.block.map { .block($0.id) } ?? .event(event.id)
-            rows.append(LifeItem(id: key, role: .scheduled, title: event.title, detail: "Scheduled", symbol: LifeRole.scheduled.symbol, when: event.start, target: target))
         }
         return rows
     }

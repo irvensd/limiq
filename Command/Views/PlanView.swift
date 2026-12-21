@@ -6,6 +6,7 @@ struct PlanView: View {
     private enum Mode { case day, week, timeline }
     @State private var mode: Mode = .day
     private var weekly: Bool { mode == .week }
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var picking = false
     @State private var showAvailability = false
     @State private var showCalendar = false
@@ -25,7 +26,7 @@ struct PlanView: View {
                 Section {
                     if weekly {
                         Text(day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
-                            .font(.title3.bold())
+                            .font(CommandDesign.sectionTitle)
                             .planRow()
                     }
                     sectionHeader("Schedule", count: events.count, one: "event", many: "events", addLabel: "Add block") {
@@ -35,7 +36,7 @@ struct PlanView: View {
                         Text("Nothing scheduled.").font(.subheadline).foregroundStyle(.secondary).planRow()
                     }
                     ForEach(events) { event in
-                        PlanEventCard(event: event, conflict: conflicts(event, events))
+                        PlanEventCard(event: event, conflict: conflicts(event, events), now: data.now)
                             .swipeActions {
                                 if let block = event.block {
                                     Button("Delete", role: .destructive) { workspace.remove(block) }
@@ -74,9 +75,13 @@ struct PlanView: View {
         .listStyle(.plain)
         .listSectionSpacing(0)
         .scrollContentBackground(.hidden)
-        .background(Color(.systemGroupedBackground))
+        .background(Color(.systemBackground))
         .commandScreen()
-        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            CommandDate(title: weekly ? weekTitle : selected.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
+            ToolbarItemGroup(placement: .topBarTrailing) { moreMenu; addMenu }
+        }
         .navigationDestination(isPresented: $showAvailability) { AvailabilityEditor() }
         .navigationDestination(isPresented: $showRoutines) { RoutineList() }
         .navigationDestination(isPresented: Binding(get: { capacityDay != nil }, set: { if !$0 { capacityDay = nil } })) {
@@ -89,16 +94,7 @@ struct PlanView: View {
 
     private func intro(_ totals: PlanTotals) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Plan").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                    Text(weekly ? weekTitle : selected.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 8)
-                moreMenu
-                addMenu
-            }
+            Text("Plan").font(CommandDesign.pageTitle).accessibilityAddTraits(.isHeader)
             Picker("Plan view", selection: $mode) {
                 Text("Day").tag(Mode.day)
                 Text("Week").tag(Mode.week)
@@ -150,9 +146,7 @@ struct PlanView: View {
             Button("Apple Calendar") { showCalendar = true }
                 .accessibilityIdentifier("planCalendar")
         } label: {
-            Image(systemName: "ellipsis").font(.title3.bold()).foregroundStyle(.primary)
-                .frame(width: 44, height: 44)
-                .background(Color(.secondarySystemBackground), in: Circle())
+            Image(systemName: "ellipsis")
         }
         .accessibilityIdentifier("planMenu")
         .accessibilityLabel("More")
@@ -168,9 +162,7 @@ struct PlanView: View {
                 workspace.editor = .task(date: selected.at(17))
             }
         } label: {
-            Image(systemName: "plus").font(.title3.weight(.semibold)).foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .background(Color.command, in: Circle())
+            Image(systemName: "plus")
         }
         .accessibilityLabel("Add")
     }
@@ -190,8 +182,8 @@ struct PlanView: View {
                         Text(day.formatted(.dateTime.day()))
                             .font(.body.weight(.semibold))
                             .frame(width: 36, height: 36)
-                            .foregroundStyle(chosen ? Color.white : day == data.now.day ? Color.command : .primary)
-                            .background(chosen ? Color.command : Color.clear, in: Circle())
+                            .foregroundStyle(chosen ? Color(uiColor: .systemBackground) : day == data.now.day ? Color.command : .primary)
+                            .background(chosen ? Color(uiColor: .label) : Color.clear, in: Circle())
                         Circle().fill(Color.command).frame(width: 5, height: 5)
                             .opacity(hasItems(day) ? 1 : 0)
                     }
@@ -203,66 +195,52 @@ struct PlanView: View {
             }
         }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .contentShape(Rectangle())
+        .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { drag in
+            let x = drag.translation.width
+            guard abs(x) > 52, abs(x) > abs(drag.translation.height) * 2 else { return }
+            move(x < 0 ? 7 : -7)
+        })
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("planWeekStrip")
     }
 
     private func summary(_ totals: PlanTotals) -> some View {
-        let fraction = totals.total > 0 ? min(1, Double(totals.scheduled) / Double(totals.total)) : 0
-        let notes = totals.total == 0 || totals.outside > 0 || totals.allDay > 0
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 16) {
-                ZStack {
-                    Ring(value: fraction, color: .command, width: 7)
-                    VStack(spacing: 0) {
-                        Text("\(plannedPercent(totals.scheduled, totals.total))%")
-                            .font(.headline.weight(.bold)).monospacedDigit()
-                        Text("Planned").font(.caption2).foregroundStyle(.secondary)
-                    }
-                }
-                .frame(width: 78, height: 78)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(plannedPercent(totals.scheduled, totals.total)) percent planned")
-                VStack(alignment: .leading, spacing: 10) {
-                    stat("Scheduled", clock(totals.scheduled), "calendar")
-                    stat("Open time", clock(totals.open), "clock")
-                    stat("Unscheduled", clock(totals.unscheduled), "square.stack.3d.up")
-                }
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) :
+            AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+        return VStack(alignment: .leading, spacing: 10) {
+            Divider()
+            layout {
+                stat("Scheduled", totals.scheduled + totals.outside)
+                stat("Open time", totals.open)
+                stat("Unscheduled", totals.unscheduled)
+            }.padding(.vertical, 4)
+            if totals.total == 0 {
+                Text("No availability is set for this \(weekly ? "week" : "day").")
             }
-            if notes {
-                VStack(alignment: .leading, spacing: 2) {
-                    if totals.total == 0 {
-                        Text("No availability is set for this \(weekly ? "week" : "day").")
-                    }
-                    if totals.outside > 0 {
-                        Text("\(clock(totals.outside)) scheduled outside availability.")
-                    }
-                    if totals.allDay > 0 {
-                        Text("\(totals.allDay) all-day event\(totals.allDay == 1 ? "" : "s").")
-                    }
-                }
-                .font(.caption).foregroundStyle(.secondary)
+            if totals.outside > 0 {
+                Text("\(Metrics.duration(totals.outside)) scheduled outside availability.")
             }
-        }
-        .padding(16)
-        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            if totals.allDay > 0 {
+                Text("\(totals.allDay) all-day event\(totals.allDay == 1 ? "" : "s")")
+            }
+            Divider()
+        }.font(.footnote).foregroundStyle(.secondary)
     }
 
-    private func stat(_ title: String, _ value: String, _ symbol: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: symbol)
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(Color.command)
-                .frame(width: 26, height: 26)
-                .background(Color.command.opacity(0.1), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            Text(title).font(.subheadline)
-            Spacer(minLength: 4)
-            Text(value).font(.subheadline.weight(.semibold)).monospacedDigit()
+    private func stat(_ title: String, _ minutes: Int) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption)
+            Text(Metrics.duration(minutes)).font(.title3.weight(.medium)).monospacedDigit()
+                .foregroundStyle(Color(uiColor: .label))
         }
-        .accessibilityElement(children: .combine)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
     }
 
     private func sectionHeader(_ title: String, count: Int, one: String, many: String, addLabel: String, add: @escaping () -> Void) -> some View {
         HStack(spacing: 8) {
-            Text(title).font(.title3.bold())
+            Text(title).font(CommandDesign.sectionTitle)
             Spacer(minLength: 8)
             Text("\(count) \(count == 1 ? one : many)")
                 .font(.subheadline.weight(.medium))
@@ -272,12 +250,11 @@ struct PlanView: View {
                 .background(Color.command.opacity(0.1), in: Capsule())
             Button(action: add) {
                 Image(systemName: "plus").font(.body.weight(.semibold)).foregroundStyle(.primary)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 44, height: 44)
             }
             .buttonStyle(.pressed)
             .accessibilityLabel(addLabel)
         }
-        .padding(.top, 8)
         .planRow()
     }
 
@@ -297,16 +274,7 @@ struct PlanView: View {
 
     private func move(_ days: Int) { workspace.calendar.selectedDay = selected.days(days) }
 
-    private func plannedPercent(_ scheduled: Int, _ total: Int) -> Int {
-        guard total > 0 else { return 0 }
-        return min(100, Int((Double(scheduled) / Double(total) * 100).rounded()))
-    }
 
-    private func clock(_ minutes: Int) -> String {
-        let minutes = max(0, minutes)
-        guard minutes >= 60 else { return "\(minutes)m" }
-        return "\(minutes / 60)h \(String(format: "%02d", minutes % 60))m"
-    }
 }
 
 private struct PlanTotals {
@@ -338,6 +306,8 @@ private struct PlanEventCard: View {
     @Environment(Workspace.self) private var workspace
     let event: Commitment
     var conflict = false
+    let now: Date
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var editing = false
 
     var body: some View {
@@ -359,41 +329,41 @@ private struct PlanEventCard: View {
     private var canEdit: Bool { event.writable && !event.busy && !(event.externalID ?? "").isEmpty }
 
     private var row: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .trailing, spacing: 2) {
+        let live = !event.allDay && event.start <= now && now < event.end
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) :
+            AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+        return layout {
+            VStack(alignment: .leading, spacing: 4) {
                 if event.allDay {
-                    Text("All day").font(.caption.weight(.semibold))
+                    Text("All day")
                 } else {
-                    Text(event.start, style: .time).font(.subheadline.weight(.semibold))
+                    Text(event.start, style: .time)
                     Text(event.end, style: .time).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .monospacedDigit()
-            .frame(width: 76, alignment: .trailing)
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(event.tint)
-                .frame(width: 3, height: 36)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(event.title).font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            .font(.subheadline.weight(.medium)).monospacedDigit()
+            .frame(minWidth: 76, alignment: .leading).fixedSize()
+            .padding(.top, 10)
+            VStack(alignment: .leading, spacing: 5) {
+                if live { Text("Now").foregroundStyle(Color.command).font(.caption.bold()) }
+                Text(event.title).font(.body.weight(.medium)).multilineTextAlignment(.leading)
+                HStack(spacing: 6) {
+                    Circle().fill(event.tint).frame(width: 7, height: 7)
+                    Text(subtitle)
+                    if !event.allDay { Text("· \(span)") }
+                }.font(.caption).foregroundStyle(.secondary)
                 if conflict {
                     Label("Overlap", systemImage: "exclamationmark.triangle")
-                        .font(.caption2.weight(.medium)).foregroundStyle(.orange)
+                        .font(.caption.weight(.medium)).foregroundStyle(Color.command)
                 }
             }
-            Spacer(minLength: 4)
-            if !event.allDay {
-                Text(span)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(event.tint)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(event.tint.opacity(0.14), in: Capsule())
+            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+            .background(live ? Color.command.opacity(0.09) : Color(uiColor: .secondarySystemBackground),
+                        in: RoundedRectangle(cornerRadius: 14))
+            .overlay(alignment: .leading) {
+                if live { Capsule().fill(Color.command).frame(width: 3).padding(.vertical, 12) }
             }
-        }
-        .padding(12)
-        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .contentShape(Rectangle())
+        }.foregroundStyle(.primary).contentShape(Rectangle())
     }
 
     private var subtitle: String {
@@ -469,6 +439,7 @@ struct TimelineRow: View {
     @Environment(Workspace.self) private var workspace
     let event: Commitment
     var compact = false
+    var featured = false
     var conflict = false
     @State private var editing = false
     private var canEdit: Bool { event.block == nil && event.writable && !event.busy && !(event.externalID ?? "").isEmpty }
@@ -484,26 +455,44 @@ struct TimelineRow: View {
         }
         .sheet(isPresented: $editing) { NavigationStack { CalendarEventEditor(event: event) } }
     }
-    private var row: some View {
-        HStack(spacing: 14) {
-            VStack(alignment: .trailing, spacing: 5) {
-                if event.allDay { Text("All day") }
-                else {
-                    Text(event.start, style: .time).fontWeight(.semibold)
-                    if !compact { Text(event.end, style: .time).foregroundStyle(.secondary) }
-                }
-            }
-            .font(.footnote).monospacedDigit().frame(minWidth: 68, alignment: .trailing)
-            .fixedSize(horizontal: true, vertical: false)
-            Capsule().fill(event.tint).frame(width: 3)
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    @ViewBuilder private var row: some View {
+        if featured {
             VStack(alignment: .leading, spacing: 5) {
-                Text(event.title).fontWeight(.medium).multilineTextAlignment(.leading)
-                if !compact { Text(event.protected ? "Protected time" : (event.block == nil ? "Calendar event" : (event.block?.area?.name ?? "Time block")))
-                    .font(.footnote).foregroundStyle(.secondary) }
-                if conflict { Label("Overlap", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange) }
-            }
-            Spacer(minLength: 0)
-        }.frame(minHeight: compact ? 28 : nil).padding(.vertical, 9).contentShape(Rectangle())
+                Text(event.title).font(.title)
+                Text(event.start..<event.end, format: .interval.hour().minute()).foregroundStyle(.secondary)
+            }.multilineTextAlignment(.leading).foregroundStyle(.primary)
+        } else if compact {
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 12))
+            layout {
+                Text(event.allDay ? "All day" : event.start.formatted(date: .omitted, time: .shortened))
+                    .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    .frame(minWidth: 77, alignment: .leading).fixedSize()
+                Label(event.title, systemImage: "calendar").multilineTextAlignment(.leading)
+                    .foregroundStyle(.primary)
+            }.frame(maxWidth: .infinity, minHeight: 50, alignment: .leading).contentShape(Rectangle())
+        } else {
+            HStack(spacing: 14) {
+                VStack(alignment: .trailing, spacing: 5) {
+                    if event.allDay { Text("All day") }
+                    else {
+                        Text(event.start, style: .time).fontWeight(.semibold)
+                        Text(event.end, style: .time).foregroundStyle(.secondary)
+                    }
+                }
+                .font(.footnote).monospacedDigit().frame(minWidth: 68, alignment: .trailing)
+                .fixedSize(horizontal: true, vertical: false)
+                Capsule().fill(event.tint).frame(width: 3)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(event.title).fontWeight(.medium).multilineTextAlignment(.leading)
+                    Text(event.protected ? "Protected time" : (event.block == nil ? "Calendar event" : (event.block?.area?.name ?? "Time block")))
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if conflict { Label("Overlap", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange) }
+                }
+                Spacer(minLength: 0)
+            }.padding(.vertical, 9).contentShape(Rectangle())
+        }
     }
 }
 
@@ -515,7 +504,7 @@ private struct DayTimeline: View {
     var body: some View {
         let windows = AvailabilityStore.current.resolved(on: day, calendar: .current).windows
         VStack(alignment: .leading, spacing: 8) {
-            Text("Blue is available, indigo is protected, and orange is scheduled. A teal dot is a planned task. Deadlines stay in the list and do not reserve time.")
+            Text("Green is available, purple is protected, and orange is scheduled. A teal dot is a planned task. Deadlines stay in the list and do not reserve time.")
                 .font(.footnote).foregroundStyle(.secondary)
             ForEach(7..<22, id: \.self) { hour in
                 HStack(spacing: 8) {
@@ -561,10 +550,10 @@ private struct DayTimeline: View {
 
     private func fill(_ hour: Int, windows: [AvailabilityWindow]) -> Color {
         if events.contains(where: { overlaps($0, hour) && !$0.protected }) { return Color.orange.opacity(0.45) }
-        if events.contains(where: { overlaps($0, hour) && $0.protected }) { return Color.indigo.opacity(0.35) }
+        if events.contains(where: { overlaps($0, hour) && $0.protected }) { return Color.purple.opacity(0.35) }
         switch shade(hour, windows) {
-        case .protected: return Color.indigo.opacity(0.28)
-        case .professional, .personal, .strategic: return Color.command.opacity(0.2)
+        case .protected: return Color.purple.opacity(0.28)
+        case .professional, .personal, .strategic: return Color.green.opacity(0.2)
         case nil: return Color.secondary.opacity(0.08)
         }
     }

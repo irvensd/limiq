@@ -8,8 +8,13 @@ import XCTest
         continueAfterFailure = false
         app.launchEnvironment["COMMAND_UI_STORE"] = UUID().uuidString
         if name.contains("Onboarding") { app.launchEnvironment["COMMAND_ONBOARDING"] = "1" }
-        if name.contains("testTodayAgenda") { app.launchArguments += ["-displayName", "Irvens"] }
+        if name.contains("testTodayAgenda") || name.contains("testScheduleWeekSwipe") { app.launchEnvironment["COMMAND_AGENDA"] = "1" }
         app.launch()
+    }
+
+    private func openSettings() {
+        app.buttons["todayMore"].tap()
+        app.buttons["settings"].tap()
     }
 
     private func create(_ title: String) {
@@ -58,7 +63,7 @@ import XCTest
     }
 
     func testTodayFirstTaskAndSuggestions() {
-        let first = app.buttons["addFirstTask"]
+        let first = app.buttons["newTask"]
         XCTAssertTrue(first.waitForExistence(timeout: 8))
         snapshot("Today empty")
         first.tap()
@@ -86,16 +91,28 @@ import XCTest
     }
 
     func testTodayAgenda() {
-        app.buttons["settings"].tap()
-        let load = app.buttons["loadExamples"]
-        if !load.waitForExistence(timeout: 2) { app.swipeUp() }
-        load.tap()
-        app.buttons["Load"].tap()
-        app.buttons["Done"].tap()
-        XCTAssertTrue(app.buttons["Later today"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Summit rehearsal"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Budget review"].exists)
+        XCTAssertFalse(app.buttons["lifeItem event-Client call"].exists)
         snapshot("Agenda")
+        openSettings()
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
         app.buttons["See plan"].tap()
         XCTAssertTrue(app.buttons["planMenu"].waitForExistence(timeout: 5))
+    }
+
+    func testScheduleWeekSwipe() {
+        app.tabBars.buttons["Plan"].tap()
+        let strip = app.descendants(matching: .any)["planWeekStrip"].firstMatch
+        XCTAssertTrue(strip.waitForExistence(timeout: 10))
+        let event = app.staticTexts["Summit rehearsal"]
+        XCTAssertTrue(event.waitForExistence(timeout: 8))
+        snapshot("Schedule")
+        strip.swipeLeft()
+        XCTAssertTrue(app.staticTexts["Nothing scheduled."].waitForExistence(timeout: 8))
+        strip.swipeRight()
+        XCTAssertTrue(event.waitForExistence(timeout: 8))
     }
 
     func testCreateEditAndPersist() {
@@ -241,6 +258,10 @@ import XCTest
         app.tabBars.buttons["Review"].tap()
         XCTAssertTrue(app.staticTexts["What did I accomplish?"].waitForExistence(timeout: 8))
         snapshot("Empty review")
+        app.buttons["Previous week"].tap()
+        XCTAssertTrue(app.staticTexts["No tasks completed that week"].waitForExistence(timeout: 5))
+        app.buttons["This week"].tap()
+        XCTAssertTrue(app.buttons["reviewPlan"].waitForExistence(timeout: 5))
         app.buttons["reviewPlan"].tap()
         XCTAssertTrue(app.buttons["planMenu"].waitForExistence(timeout: 5))
         app.tabBars.buttons["Review"].tap()
@@ -265,9 +286,12 @@ import XCTest
     }
 
     func testWorkspaceProgressAndReview() {
-        app.buttons["settings"].tap()
+        openSettings()
         let load = app.buttons["loadExamples"]
-        if !load.waitForExistence(timeout: 2) { app.swipeUp() }
+        for _ in 0..<3 {
+            if load.waitForExistence(timeout: 3) && load.isHittable { break }
+            app.swipeUp()
+        }
         load.tap()
         app.buttons["Load"].tap()
         app.buttons["Done"].tap()
@@ -280,10 +304,11 @@ import XCTest
         let card = app.buttons["featuredProject"]
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         XCTAssertTrue(card.label.contains("Finish slides"), card.label)
+        snapshot("Workspace pinned")
         relaunch()
+        XCTAssertTrue(app.tabBars.buttons["Workspace"].waitForExistence(timeout: 45))
         app.tabBars.buttons["Workspace"].tap()
         XCTAssertTrue(card.waitForExistence(timeout: 8))
-        snapshot("Workspace pinned")
         card.tap()
         XCTAssertTrue(app.buttons["projectMenu"].waitForExistence(timeout: 5))
         app.navigationBars.buttons.firstMatch.tap()
@@ -300,6 +325,11 @@ import XCTest
         XCTAssertTrue(app.staticTexts["What did I accomplish?"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["reviewPlan"].exists)
         snapshot("Review")
+        app.buttons["reviewDay 0"].tap()
+        XCTAssertTrue(app.staticTexts["reviewDay"].waitForExistence(timeout: 8))
+        snapshot("Selected day")
+        app.buttons["All week"].tap()
+        XCTAssertTrue(app.staticTexts["reviewDay"].waitForNonExistence(timeout: 5))
     }
 
     func testWorkspaceModuleSettingsPersist() {
@@ -394,7 +424,7 @@ import XCTest
     }
 
     func testEditAvailabilityPersists() {
-        app.buttons["settings"].tap()
+        openSettings()
         let availability = app.buttons["Availability"]
         XCTAssertTrue(availability.waitForExistence(timeout: 5))
         availability.tap()
@@ -405,7 +435,7 @@ import XCTest
         XCTAssertEqual(saturday.value as? String, "1")
         app.buttons["saveAvailability"].tap()
         relaunch()
-        app.buttons["settings"].tap()
+        openSettings()
         XCTAssertTrue(app.buttons["Availability"].waitForExistence(timeout: 8))
         app.buttons["Availability"].tap()
         let saved = app.switches["restSaturday"]
@@ -449,7 +479,7 @@ import XCTest
 
     func testSettingsCalendarAndDemonstrationData() {
         create("My real task")
-        app.buttons["settings"].tap()
+        openSettings()
         app.buttons["integrations"].tap()
         XCTAssertTrue(app.buttons["calendarConnect"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["healthStatus"].waitForExistence(timeout: 5))
@@ -458,13 +488,16 @@ import XCTest
         XCTAssertFalse(app.buttons["Money"].exists)
         app.navigationBars["Integrations"].buttons.firstMatch.tap()
         let load = app.buttons["loadExamples"]
-        if !load.waitForExistence(timeout: 2) { app.swipeUp() }
+        for _ in 0..<3 {
+            if load.waitForExistence(timeout: 3) && load.isHittable { break }
+            app.swipeUp()
+        }
         XCTAssertTrue(load.waitForExistence(timeout: 5))
         load.tap()
         app.buttons["Load"].tap()
         app.buttons["Done"].tap()
         XCTAssertTrue(app.staticTexts["Send the client proposal"].waitForExistence(timeout: 8))
-        app.buttons["settings"].tap()
+        openSettings()
         let remove = app.buttons["Remove demonstration data"]
         if !remove.waitForExistence(timeout: 2) { app.swipeUp() }
         XCTAssertTrue(remove.waitForExistence(timeout: 5))
@@ -550,7 +583,7 @@ import XCTest
         XCTAssertFalse(app.buttons["healthConnect"].exists)
         app.buttons["Done"].tap()
         app.tabBars.buttons["Today"].tap()
-        app.buttons["settings"].tap()
+        openSettings()
         app.buttons["integrations"].tap()
         let home = app.switches["calendar.preview-home"]
         XCTAssertTrue(home.waitForExistence(timeout: 5))
@@ -574,7 +607,7 @@ import XCTest
         XCTAssertTrue(app.staticTexts["Running"].exists)
         XCTAssertFalse(app.staticTexts["0 steps"].exists)
         XCTAssertFalse(app.staticTexts["healthToday"].exists)
-        app.buttons["settings"].tap()
+        openSettings()
         app.buttons["integrations"].tap()
         let steps = app.descendants(matching: .any)["health.steps"]
         XCTAssertTrue(steps.waitForExistence(timeout: 5))

@@ -3,20 +3,33 @@ import SwiftUI
 enum CommandDesign {
     static let gutter: CGFloat = 20
     static let cardRadius: CGFloat = 24
-    static let sectionTitle = Font.title2.bold()
-    static let headline = Font.system(.title, design: .default, weight: .bold)
-    static let royal = Color(red: 0.045, green: 0.32, blue: 0.91)
+    static let pageTitle = Font.largeTitle.weight(.medium)
+    static let sectionTitle = Font.title3.weight(.medium)
+    static let headline = Font.title
+}
+
+struct CommandDate: ToolbarContent {
+    let title: String
+
+    private var label: some View {
+        Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Color.command)
+            .fixedSize().dynamicTypeSize(...DynamicTypeSize.xLarge)
+    }
+
+    var body: some ToolbarContent {
+        if #available(iOS 26, *) {
+            ToolbarItem(placement: .topBarLeading) { label }.sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .topBarLeading) { label }
+        }
+    }
 }
 
 struct CommandActionStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.headline)
-            .foregroundStyle(.white)
-            .padding(.horizontal, 18)
-            .frame(minHeight: 44)
-            .background(CommandDesign.royal, in: Capsule())
-            .opacity(configuration.isPressed ? 0.76 : 1)
+        configuration.label.font(.body.weight(.medium)).padding(.horizontal, 18)
+            .frame(minHeight: 44).foregroundStyle(Color(uiColor: .systemBackground))
+            .background(.primary, in: Capsule()).opacity(configuration.isPressed ? 0.65 : 1)
     }
 }
 
@@ -28,12 +41,9 @@ extension Color {
         self.init(red: Double((value >> 16) & 0xFF) / 255, green: Double((value >> 8) & 0xFF) / 255, blue: Double(value & 0xFF) / 255)
     }
 
-    static let command = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.39, green: 0.66, blue: 1, alpha: 1)
-            : UIColor(CommandDesign.royal)
-    })
-    static let palette: [Color] = [.purple, .command, .indigo, .orange, .green, .pink, .teal, .cyan]
+    static let command = Color("AccentColor")
+    // Stored area colors use stable indices independent of the app accent.
+    static let palette: [Color] = [.purple, .blue, .indigo, .orange, .green, .pink, .teal, .cyan]
 }
 
 extension LifeArea {

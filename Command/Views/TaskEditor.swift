@@ -169,6 +169,7 @@ struct CaptureView: View {
         let recent = inbox.filter { $0.id != saved?.id }.prefix(3)
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                Text("Capture").font(CommandDesign.pageTitle).accessibilityAddTraits(.isHeader)
                 composer
                 chips
                 if saved == nil || !recent.isEmpty { recentHeader }
@@ -186,11 +187,11 @@ struct CaptureView: View {
             .padding(.top, 8)
             .padding(.bottom, 12)
         }
-        .background(Color(.systemGroupedBackground))
+        .background(Color(.systemBackground))
         .commandScreen()
         .scrollDismissesKeyboard(.immediately)
-        .toolbar(.hidden, for: .navigationBar)
-        .safeAreaInset(edge: .top, spacing: 0) { captureHeader }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItemGroup(placement: .topBarTrailing) { captureHeader } }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let saved {
                 HStack(spacing: 10) {
@@ -233,35 +234,24 @@ struct CaptureView: View {
         .sheet(isPresented: $showDate) { dateSheet }
     }
 
-    private var captureHeader: some View {
-        HStack(spacing: 10) {
-            Text("Capture").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)
-            Button { workspace.editor = .settings } label: {
-                Image(systemName: "ellipsis").font(.title3.bold()).foregroundStyle(.primary)
-                    .frame(width: 44, height: 44)
-                    .background(Color(.secondarySystemBackground), in: Circle())
-            }
-            .accessibilityLabel("Settings")
-            Menu {
-                ForEach(lanes, id: \.self) { lane in
-                    Button(lane.name, systemImage: lane.symbol) {
-                        kind = lane
-                        if text.trimmed.isEmpty { focused = true } else { capture(as: lane) }
-                    }
-                }
-                Divider()
-                Button("Detailed task", systemImage: "checklist") { workspace.editor = .task() }
-            } label: {
-                Image(systemName: "plus").font(.title3.weight(.semibold)).foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .background(Color.command, in: Circle())
-            }
-            .accessibilityLabel("Add")
+    @ViewBuilder private var captureHeader: some View {
+        Button { workspace.editor = .settings } label: {
+            Image(systemName: "ellipsis")
         }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 8)
-        .background(Color(.systemGroupedBackground))
+        .accessibilityLabel("Settings")
+        Menu {
+            ForEach(lanes, id: \.self) { lane in
+                Button(lane.name, systemImage: lane.symbol) {
+                    kind = lane
+                    if text.trimmed.isEmpty { focused = true } else { capture(as: lane) }
+                }
+            }
+            Divider()
+            Button("Detailed task", systemImage: "checklist") { workspace.editor = .task() }
+        } label: {
+            Image(systemName: "plus")
+        }
+        .accessibilityLabel("Add")
     }
 
     private var composer: some View {
@@ -276,7 +266,7 @@ struct CaptureView: View {
                     if text.isEmpty {
                         Text(prompt)
                             .font(.body)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .allowsHitTesting(false)
                     }
@@ -306,9 +296,9 @@ struct CaptureView: View {
                 Button(action: { capture() }) {
                     Image(systemName: "arrow.up")
                         .font(.headline.weight(.bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                        .background(text.trimmed.isEmpty ? Color(.systemGray3) : Color.command, in: Circle())
+                        .foregroundStyle(Color(uiColor: .systemBackground))
+                        .frame(width: 44, height: 44)
+                        .background(text.trimmed.isEmpty ? Color(.systemGray3) : Color(uiColor: .label), in: Circle())
                 }
                 .disabled(text.trimmed.isEmpty)
                 .accessibilityIdentifier("captureSend")
@@ -320,7 +310,7 @@ struct CaptureView: View {
         }
         .padding(16)
         .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.primary.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.primary.opacity(0.16)))
     }
 
     private var chips: some View {
@@ -339,7 +329,7 @@ struct CaptureView: View {
 
     private var recentHeader: some View {
         HStack {
-            Text("Recent captures").font(.headline)
+            Text("Recent captures").font(CommandDesign.sectionTitle)
             Spacer()
             NavigationLink { CaptureList() } label: {
                 HStack(spacing: 4) {
@@ -453,15 +443,15 @@ private struct CaptureChip: View {
     let selected: Bool
     var body: some View {
         VStack(spacing: 8) {
-            Image(systemName: kind.symbol).font(.body.weight(.semibold)).foregroundStyle(kind.tint)
+            Image(systemName: kind.symbol).font(.body.weight(.medium)).foregroundStyle(selected ? Color.command : Color.primary)
             Text(kind.name).font(.caption2.weight(.medium)).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
         }
         .foregroundStyle(.primary)
         .frame(maxWidth: .infinity, minHeight: 48)
         .padding(.vertical, 8)
         .padding(.horizontal, 2)
-        .background(kind.tint.opacity(selected ? 0.22 : 0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(selected ? kind.tint.opacity(0.5) : .clear, lineWidth: 1.5))
+        .background(selected ? Color.command.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(selected ? Color.command.opacity(0.5) : .clear, lineWidth: 1.5))
     }
 }
 

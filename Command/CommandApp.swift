@@ -99,21 +99,39 @@ struct CommandTabs: View {
     @State private var tab = 0
     @AppStorage("appearance") private var appearance = 0
 
+    private func dashboardRecords(_ records: Records) -> Records {
+        var data = records
+        #if DEBUG
+        if AppLaunch.storeName.hasPrefix("UITest-"), ProcessInfo.processInfo.environment["COMMAND_AGENDA"] == "1" {
+            data.now = data.now.at(8)
+            let morning = data.now
+            data.events = [
+                ("Summit rehearsal", 9, 0), ("Team sync", 10, 30), ("Strength training", 11, 30),
+                ("Client call", 13, 0), ("Finish slides", 14, 30), ("Budget review", 16, 0)
+            ].map { title, hour, minute in
+                let start = morning.at(hour, minute)
+                return Commitment(id: title, title: title, start: start, end: start.addingTimeInterval(3600))
+            }
+        }
+        #endif
+        return data
+    }
+
     var body: some View {
         @Bindable var workspace = workspace
-        let data = Records(areas: areas, projects: projects, tasks: tasks, goals: goals, blocks: blocks,
+        let data = dashboardRecords(Records(areas: areas, projects: projects, tasks: tasks, goals: goals, blocks: blocks,
                            sessions: sessions, inbox: inbox, plans: plans, routines: routines, logs: logs,
                            programs: programs, exercises: exercises, workouts: workouts, sets: sets, marks: marks,
                            sermons: sermons, scriptures: scriptures, outlines: outlines, research: research, deliveries: deliveries,
                            hubs: hubs, entries: entries, moments: moments, shares: shares,
-                           events: workspace.calendar.events, now: workspace.now)
+                           events: workspace.calendar.events, now: workspace.now))
         let alerts = data.alerts
         Group {
         if areas.isEmpty && !AppLaunch.onboardingComplete {
             OnboardingView()
         } else {
         TabView(selection: $tab) {
-            Tab("Today", systemImage: "sun.max.fill", value: 0) {
+            Tab("Today", systemImage: "calendar", value: 0) {
                 NavigationStack { TodayView(tab: $tab) }
             }
             Tab("Workspace", systemImage: "square.grid.2x2.fill", value: 1) {
@@ -122,7 +140,7 @@ struct CommandTabs: View {
             Tab("Capture", systemImage: "plus.circle.fill", value: 2) {
                 NavigationStack { CaptureView() }
             }
-            Tab("Plan", systemImage: "calendar", value: 3) {
+            Tab("Plan", systemImage: "calendar.badge.clock", value: 3) {
                 NavigationStack { PlanView() }
             }
             Tab("Review", systemImage: "chart.bar.fill", value: 4) {

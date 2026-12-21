@@ -7,10 +7,10 @@ import UniformTypeIdentifiers
     var selection: TaskItem?
     var finished = false
 
-    func start(_ workspace: Workspace) {
+    func start(_ workspace: Workspace, subject: String? = nil) {
         let now = Date()
         let session = FocusSession(start: now, end: now.addingTimeInterval(Double(minutes * 60)),
-                                   subject: selection?.title ?? "Focus", area: selection?.area)
+                                   subject: selection?.title ?? subject ?? "Focus", area: selection?.area)
         session.taskID = selection?.id
         workspace.context.insert(session)
         if workspace.save() { finished = false }

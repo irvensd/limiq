@@ -33,7 +33,7 @@ struct PlanView: View {
                         workspace.editor = .block(day: day)
                     }
                     if events.isEmpty {
-                        Text("Nothing scheduled.").font(.subheadline).foregroundStyle(.secondary).planRow()
+                        Text("Nothing scheduled.").font(.subheadline).foregroundStyle(Color.commandSecondary).planRow()
                     }
                     ForEach(events) { event in
                         PlanEventCard(event: event, conflict: conflicts(event, events), now: data.now)
@@ -48,7 +48,7 @@ struct PlanView: View {
                         workspace.editor = .task(date: day.at(17))
                     }
                     if deadlines.isEmpty {
-                        Text("No deadlines.").font(.subheadline).foregroundStyle(.secondary).planRow()
+                        Text("No deadlines.").font(.subheadline).foregroundStyle(Color.commandSecondary).planRow()
                     }
                     ForEach(deadlines) { task in
                         TaskRow(task: task)
@@ -178,7 +178,7 @@ struct PlanView: View {
                     VStack(spacing: 6) {
                         Text(day.formatted(.dateTime.weekday(.narrow)))
                             .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.commandSecondary)
                         Text(day.formatted(.dateTime.day()))
                             .font(.body.weight(.semibold))
                             .frame(width: 36, height: 36)
@@ -225,7 +225,7 @@ struct PlanView: View {
                 Text("\(totals.allDay) all-day event\(totals.allDay == 1 ? "" : "s")")
             }
             Divider()
-        }.font(.footnote).foregroundStyle(.secondary)
+        }.font(.footnote).foregroundStyle(Color.commandSecondary)
     }
 
     private func stat(_ title: String, _ minutes: Int) -> some View {
@@ -240,14 +240,16 @@ struct PlanView: View {
 
     private func sectionHeader(_ title: String, count: Int, one: String, many: String, addLabel: String, add: @escaping () -> Void) -> some View {
         HStack(spacing: 8) {
-            Text(title).font(CommandDesign.sectionTitle)
-            Spacer(minLength: 8)
-            Text("\(count) \(count == 1 ? one : many)")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(Color.command)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(Color.command.opacity(0.1), in: Capsule())
+            AdaptiveHeader {
+                Text(title).font(CommandDesign.sectionTitle).accessibilityAddTraits(.isHeader)
+            } action: {
+                Text("\(count) \(count == 1 ? one : many)")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color.command)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color.command.opacity(0.1), in: Capsule())
+            }
             Button(action: add) {
                 Image(systemName: "plus").font(.body.weight(.semibold)).foregroundStyle(.primary)
                     .frame(width: 44, height: 44)
@@ -338,7 +340,7 @@ private struct PlanEventCard: View {
                     Text("All day")
                 } else {
                     Text(event.start, style: .time)
-                    Text(event.end, style: .time).font(.caption).foregroundStyle(.secondary)
+                    Text(event.end, style: .time).font(.caption).foregroundStyle(Color.commandSecondary)
                 }
             }
             .font(.subheadline.weight(.medium)).monospacedDigit()
@@ -351,7 +353,7 @@ private struct PlanEventCard: View {
                     Circle().fill(event.tint).frame(width: 7, height: 7)
                     Text(subtitle)
                     if !event.allDay { Text("· \(span)") }
-                }.font(.caption).foregroundStyle(.secondary)
+                }.font(.caption).foregroundStyle(Color.commandSecondary)
                 if conflict {
                     Label("Overlap", systemImage: "exclamationmark.triangle")
                         .font(.caption.weight(.medium)).foregroundStyle(Color.command)
@@ -461,13 +463,13 @@ struct TimelineRow: View {
         if featured {
             VStack(alignment: .leading, spacing: 5) {
                 Text(event.title).font(.title)
-                Text(event.start..<event.end, format: .interval.hour().minute()).foregroundStyle(.secondary)
+                Text(event.start..<event.end, format: .interval.hour().minute()).foregroundStyle(Color.commandSecondary)
             }.multilineTextAlignment(.leading).foregroundStyle(.primary)
         } else if compact {
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 12))
             layout {
                 Text(event.allDay ? "All day" : event.start.formatted(date: .omitted, time: .shortened))
-                    .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    .font(.subheadline.monospacedDigit()).foregroundStyle(Color.commandSecondary)
                     .frame(minWidth: 77, alignment: .leading).fixedSize()
                 Label(event.title, systemImage: "calendar").multilineTextAlignment(.leading)
                     .foregroundStyle(.primary)
@@ -478,7 +480,7 @@ struct TimelineRow: View {
                     if event.allDay { Text("All day") }
                     else {
                         Text(event.start, style: .time).fontWeight(.semibold)
-                        Text(event.end, style: .time).foregroundStyle(.secondary)
+                        Text(event.end, style: .time).foregroundStyle(Color.commandSecondary)
                     }
                 }
                 .font(.footnote).monospacedDigit().frame(minWidth: 68, alignment: .trailing)
@@ -487,7 +489,7 @@ struct TimelineRow: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(event.title).fontWeight(.medium).multilineTextAlignment(.leading)
                     Text(event.protected ? "Protected time" : (event.block == nil ? "Calendar event" : (event.block?.area?.name ?? "Time block")))
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(Color.commandSecondary)
                     if conflict { Label("Overlap", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange) }
                 }
                 Spacer(minLength: 0)

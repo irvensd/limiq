@@ -44,6 +44,11 @@ struct CommandApp: App {
                 try FirstRun.prepare(store.mainContext, examples: false)
                 AppLaunch.onboardingComplete = true
             }
+            #if DEBUG
+            if testID != nil, ProcessInfo.processInfo.environment["COMMAND_VISUAL"] == "1" {
+                try FirstRun.loadExamples(store.mainContext, now: Date().at(8))
+            }
+            #endif
             try FirstRun.reconcile(store.mainContext)
             container = store
             failure = nil
@@ -112,6 +117,12 @@ struct CommandTabs: View {
                 let start = morning.at(hour, minute)
                 return Commitment(id: title, title: title, start: start, end: start.addingTimeInterval(3600))
             }
+        }
+        if AppLaunch.storeName.hasPrefix("UITest-"), ProcessInfo.processInfo.environment["COMMAND_VISUAL"] == "1" {
+            data.now = data.now.at(8)
+            let start = data.now.at(8, 15)
+            data.events = [Commitment(id: "long", title: "Review the quarterly leadership summit agenda with the regional planning team",
+                                      start: start, end: data.now.at(9))]
         }
         #endif
         return data

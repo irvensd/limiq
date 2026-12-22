@@ -42,9 +42,9 @@ struct WorkspaceHome: View {
                 Text("Workspace").font(CommandDesign.pageTitle)
                     .accessibilityAddTraits(.isHeader).padding(.vertical, 12)
                 if let pinned {
-                    HStack {
+                    AdaptiveHeader {
                         Text("Pinned").font(CommandDesign.sectionTitle).accessibilityAddTraits(.isHeader)
-                        Spacer()
+                    } action: {
                         NavigationLink("All projects") { ProjectsHome() }
                             .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
                             .accessibilityIdentifier("openModule projects")
@@ -61,9 +61,9 @@ struct WorkspaceHome: View {
                     .padding(.bottom, 20)
                 }
                 if !visible.isEmpty || !folders.isEmpty {
-                    HStack {
+                    AdaptiveHeader {
                         Text("My workspace").font(CommandDesign.sectionTitle).accessibilityAddTraits(.isHeader)
-                        Spacer()
+                    } action: {
                         if pinned == nil && modules.contains(.projects) && !activeProjects.isEmpty {
                             Button("Pin project") { choosingProject = true }
                                 .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
@@ -107,7 +107,7 @@ struct WorkspaceHome: View {
                     } label: {
                         VStack(alignment: .leading) {
                             Text(project.title).foregroundStyle(.primary)
-                            if let area = project.area { Text(area.name).font(.caption).foregroundStyle(.secondary) }
+                            if let area = project.area { Text(area.name).font(.caption).foregroundStyle(Color.commandSecondary) }
                         }
                     }
                     .accessibilityIdentifier("pinChoice \(project.title)")
@@ -173,7 +173,7 @@ struct WorkspaceHome: View {
             Text(project.title).font(CommandDesign.headline)
             if total > 0 {
                 Text("\(done) of \(total) \(steps.isEmpty ? "tasks" : "milestones")")
-                    .font(.subheadline).foregroundStyle(Color(uiColor: .label).opacity(0.68))
+                    .font(.subheadline).foregroundStyle(Color.commandSecondary)
                 ProgressView(value: Double(done), total: Double(total)).tint(Color.command)
                     .accessibilityHidden(true)
             }
@@ -200,14 +200,14 @@ struct WorkspaceHome: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.body.weight(.medium)).foregroundStyle(.primary)
-                Text(detail).font(.subheadline).foregroundStyle(Color(uiColor: .label).opacity(0.68))
+                Text(detail).font(.subheadline).foregroundStyle(Color.commandSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }.multilineTextAlignment(.leading)
             Spacer(minLength: 0)
             if let progress, !size.isAccessibilitySize {
                 Ring(value: progress, color: .command, width: 4).frame(width: 28, height: 28).accessibilityHidden(true)
             }
-            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary).accessibilityHidden(true)
+            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.commandSecondary).accessibilityHidden(true)
         }
         .padding(.vertical, 14)
         .overlay(alignment: .bottom) { Rectangle().fill(Color(uiColor: .separator)).frame(height: 0.5).padding(.leading, size.isAccessibilitySize ? 0 : 60) }

@@ -148,6 +148,7 @@ struct CaptureView: View {
     @State private var text = ""
     @State private var kind = CaptureKind.task
     @State private var savedID: UUID?
+    @State private var position = ScrollPosition(edge: .top)
     @State private var area: LifeArea?
     @State private var due: Date?
     @State private var showDate = false
@@ -171,10 +172,11 @@ struct CaptureView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Capture").font(CommandDesign.pageTitle).accessibilityAddTraits(.isHeader)
                 composer
+                if let saved { confirmation(saved) }
                 chips
                 if saved == nil || !recent.isEmpty { recentHeader }
                 if inbox.isEmpty {
-                    Text("Nothing captured yet.").font(.subheadline).foregroundStyle(.secondary)
+                    Text("Nothing captured yet.").font(.subheadline).foregroundStyle(Color.commandSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 8)
                 } else {
@@ -192,30 +194,7 @@ struct CaptureView: View {
         .scrollDismissesKeyboard(.immediately)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItemGroup(placement: .topBarTrailing) { captureHeader } }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let saved {
-                HStack(spacing: 10) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).font(.title2)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Saved to inbox").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        Text(saved.text).font(.subheadline.weight(.medium)).lineLimit(2)
-                    }
-                    Spacer(minLength: 0)
-                    Button("Open") {
-                        focused = false
-                        workspace.editor = .inbox(saved)
-                    }
-                    .font(.subheadline.bold())
-                    .frame(minWidth: 44, minHeight: 44)
-                    .accessibilityLabel("Open saved capture")
-                    .accessibilityIdentifier("openSavedCapture")
-                }
-                .padding(.horizontal, 14).padding(.vertical, 6)
-                .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 18))
-                .shadow(color: .black.opacity(0.06), radius: 6, y: 2)
-                .padding(.horizontal, 16).padding(.vertical, 6)
-            }
-        }
+        .scrollPosition($position)
         .onChange(of: text) { _, value in
             if !value.isEmpty { savedID = nil }
         }
@@ -223,7 +202,13 @@ struct CaptureView: View {
             if !editing { savedID = nil }
         }
         .onDisappear { savedID = nil }
-        .background { TapOutsideToDismiss { focused = false } }
+        .background {
+            TapOutsideToDismiss {
+                guard focused else { return }
+                focused = false
+                position.scrollTo(edge: .top)
+            }
+        }
         .onAppear {
             focused = true
             if !sermonCapture, kind == .sermon { kind = .task }
@@ -266,7 +251,7 @@ struct CaptureView: View {
                     if text.isEmpty {
                         Text(prompt)
                             .font(.body)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.commandSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .allowsHitTesting(false)
                     }
@@ -278,7 +263,7 @@ struct CaptureView: View {
                     if let due { Text(due.formatted(date: .abbreviated, time: .shortened)) }
                 }
                 .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.commandSecondary)
             }
             HStack(spacing: 16) {
                 Button { showDate = true } label: {
@@ -305,12 +290,37 @@ struct CaptureView: View {
                 .accessibilityLabel("Capture")
             }
             .font(.body.weight(.medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.commandSecondary)
             .buttonStyle(.plain)
         }
         .padding(16)
         .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.primary.opacity(0.16)))
+    }
+
+    private func confirmation(_ item: InboxItem) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(size.isAccessibilitySize ? "Saved" : "Saved to inbox")
+                    .font(.subheadline.weight(.medium))
+                    .accessibilityLabel("Saved to inbox")
+                if !size.isAccessibilitySize {
+                    Text(item.text).font(.footnote).foregroundStyle(Color.commandSecondary).lineLimit(2)
+                }
+            }
+            Spacer(minLength: 0)
+            Button("Open") {
+                focused = false
+                workspace.editor = .inbox(item)
+            }
+            .font(.subheadline.weight(.semibold))
+            .frame(minWidth: 44, minHeight: 44)
+            .accessibilityLabel("Open saved capture")
+            .accessibilityHint(item.text)
+            .accessibilityIdentifier("openSavedCapture")
+        }
+        .padding(.horizontal, 8)
     }
 
     private var chips: some View {
@@ -351,7 +361,7 @@ struct CaptureView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.text).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(2)
                 Text("\(item.kind.name) · \(Self.ago(item.created))")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .font(.caption).foregroundStyle(Color.commandSecondary).lineLimit(1)
             }
             Spacer(minLength: 4)
             Button { workspace.editor = .inbox(item) } label: {
@@ -411,6 +421,7 @@ struct CaptureView: View {
             text = ""
             self.due = nil
             savedID = item.id
+            position.scrollTo(edge: .top)
             workspace.feedback += 1
             focused = true
         }

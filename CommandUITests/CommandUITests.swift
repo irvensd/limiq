@@ -9,7 +9,77 @@ import XCTest
         app.launchEnvironment["COMMAND_UI_STORE"] = UUID().uuidString
         if name.contains("Onboarding") { app.launchEnvironment["COMMAND_ONBOARDING"] = "1" }
         if name.contains("testTodayAgenda") || name.contains("testScheduleWeekSwipe") { app.launchEnvironment["COMMAND_AGENDA"] = "1" }
+        if name.contains("testVisual") {
+            let large = name.contains("Large")
+            app.launchEnvironment["COMMAND_VISUAL"] = "1"
+            app.launchArguments += ["-appearance", large ? "1" : "2", "-UIPreferredContentSizeCategoryName",
+                                    large ? "UICTContentSizeCategoryAccessibilityL" : "UICTContentSizeCategoryL"]
+        }
         app.launch()
+    }
+
+    func testVisualDark() { checkScreens("Dark") }
+    func testVisualLarge() { checkScreens("Large") }
+
+    private func checkScreens(_ variant: String) {
+        let tabs = app.tabBars.buttons
+        XCTAssertTrue(tabs["Today"].waitForExistence(timeout: 30))
+        // The tab selection updates before the crossfade finishes on iOS 18.
+        func settledSnapshot(_ screen: String) {
+            Thread.sleep(forTimeInterval: 1)
+            snapshot(variant + " " + screen)
+        }
+        settledSnapshot("Today")
+        let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+        origin.press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42)),
+                     withVelocity: .slow, thenHoldForDuration: 0.3)
+        settledSnapshot("Agenda")
+        for title in ["Workspace", "Review", "Plan"] {
+            tabs[title].tap()
+            XCTAssertTrue(tabs[title].wait(for: \.isSelected, toEqual: true, timeout: 8))
+            settledSnapshot(title)
+            if title == "Review" {
+                let day = app.buttons["reviewDay 0"]
+                day.tap()
+                XCTAssertTrue(day.wait(for: \.isSelected, toEqual: true, timeout: 5))
+                app.buttons["All week"].tap()
+                XCTAssertTrue(day.wait(for: \.isSelected, toEqual: false, timeout: 5))
+                if variant == "Large" {
+                    origin.press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.44)),
+                                 withVelocity: .slow, thenHoldForDuration: 0.3)
+                    settledSnapshot("Chart")
+                }
+            }
+            if title == "Plan" {
+                origin.press(forDuration: 0.08, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.48)),
+                             withVelocity: .slow, thenHoldForDuration: 0.3)
+                settledSnapshot("Events")
+            }
+        }
+        tabs["Capture"].tap()
+        let field = app.textFields["captureText"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 8))
+        field.typeText("Discuss the summit schedule and rehearsal with our regional team")
+        settledSnapshot("Keyboard")
+        let send = app.buttons["captureSend"]
+        XCTAssertTrue(send.isHittable)
+        send.tap()
+        XCTAssertTrue(app.buttons["openSavedCapture"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["openSavedCapture"].isHittable)
+        settledSnapshot("Saved")
+        app.staticTexts["Capture"].firstMatch.tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 6))
+        settledSnapshot("Capture")
+
+        app.terminate()
+        app.launchEnvironment["COMMAND_UI_STORE"] = UUID().uuidString
+        app.launchEnvironment.removeValue(forKey: "COMMAND_VISUAL")
+        app.launch()
+        XCTAssertTrue(app.buttons["newTask"].waitForExistence(timeout: 30))
+        settledSnapshot("Empty")
     }
 
     private func openSettings() {

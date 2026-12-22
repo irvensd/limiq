@@ -62,7 +62,7 @@ struct TodayView: View {
             if !workspace.health.usingSample, let line = workspace.health.reading.todayLine {
                 Text(line)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.commandSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("healthToday")
                     .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 2, trailing: 20))
@@ -129,7 +129,7 @@ struct TodayView: View {
                             Label {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(card.title).font(.subheadline.weight(.semibold))
-                                    Text(card.status).font(.caption).foregroundStyle(.secondary)
+                                    Text(card.status).font(.caption).foregroundStyle(Color.commandSecondary)
                                 }
                             } icon: {
                                 Image(systemName: card.symbol).foregroundStyle(Color.command)
@@ -150,7 +150,7 @@ struct TodayView: View {
                             Label {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.title).font(.subheadline.weight(.semibold))
-                                    Text(item.detail).font(.caption).foregroundStyle(.secondary)
+                                    Text(item.detail).font(.caption).foregroundStyle(Color.commandSecondary)
                                 }
                             } icon: {
                                 Image(systemName: item.symbol).foregroundStyle(Color.command)
@@ -233,7 +233,7 @@ struct TodayView: View {
                 Image(systemName: symbol).frame(width: 24)
                 Text(title)
                 Spacer()
-                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(Color.commandSecondary)
             }.frame(minHeight: 50).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityIdentifier(id)
     }
@@ -256,7 +256,7 @@ struct TodayView: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(task.title).font(.title)
                         Text([Metrics.duration(task.minutes), task.area?.name].compactMap { $0 }.joined(separator: " · "))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.commandSecondary)
                     }.multilineTextAlignment(.leading)
                 }.accessibilityIdentifier("openTask \(task.title)")
             } else if let event {
@@ -265,7 +265,7 @@ struct TodayView: View {
                 Text(brief.total > 0 ? "Today’s tasks are done" : !brief.next.isEmpty ? "All-day agenda" :
                      brief.suggestions.isEmpty ? "A clear day." : "Plan your day").font(.title)
                 Text(brief.next.isEmpty ? (data.agenda(data.now).isEmpty ? "Nothing on your calendar." : "No more events today.") : "No timed events left.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.commandSecondary)
             }
             HStack {
                 if hasNext || data.running != nil {
@@ -306,7 +306,7 @@ struct TodayView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("This week").font(.subheadline.bold())
                 Text(span.start..<span.end.addingTimeInterval(-1), format: .interval.month(.abbreviated).day())
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(Color.commandSecondary)
             }
             Spacer(minLength: 4)
             ZStack {
@@ -347,7 +347,7 @@ private struct DashboardHeader<Action: View>: View {
                 HStack(spacing: 8) {
                     Text(title).font(CommandDesign.sectionTitle).foregroundStyle(.primary)
                     Image(systemName: "chevron.right").font(.caption.bold()).rotationEffect(.degrees(expanded ? 90 : 0))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.commandSecondary)
                 }.frame(minHeight: 44)
             }
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")

@@ -41,14 +41,16 @@ struct ReviewView: View {
                     if !report.allocation.isEmpty {
 
                         VStack(alignment: .leading, spacing: 16) {
-                            Text("Scheduled by area").font(.subheadline).foregroundStyle(.secondary)
+                            Text("Scheduled by area").font(.subheadline).foregroundStyle(Color.commandSecondary)
                             ForEach(Array(report.allocation.enumerated()), id: \.offset) { _, area in
                                 VStack(spacing: 6) {
-                                    HStack {
-                                        Circle().fill(Color.palette[area.color % Color.palette.count])
-                                            .frame(width: 8, height: 8)
-                                        Text(area.name)
-                                        Spacer()
+                                    AdaptiveHeader {
+                                        HStack {
+                                            Circle().fill(Color.palette[area.color % Color.palette.count])
+                                                .frame(width: 8, height: 8)
+                                            Text(area.name)
+                                        }
+                                    } action: {
                                         Text(Metrics.duration(area.minutes)).monospacedDigit()
                                     }.font(.subheadline)
                                     ProgressView(value: Double(area.minutes), total: Double(report.allocation.first?.minutes ?? 1))
@@ -127,9 +129,9 @@ struct ReviewView: View {
 
     @ViewBuilder private func completionSummary(_ report: WeeklyReport, week: DateInterval) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .firstTextBaseline) {
+            AdaptiveHeader {
                 Text("\(report.completed.count) completed").font(CommandDesign.headline)
-                Spacer()
+            } action: {
                 if selectedDay != nil {
                     Button("All week") { selectedDay = nil }
                         .font(.subheadline).buttonStyle(.plain).foregroundStyle(Color.command)
@@ -142,7 +144,7 @@ struct ReviewView: View {
                 Text(day.formatted(.dateTime.weekday(.wide).month().day()))
                     .font(.subheadline.weight(.medium)).accessibilityIdentifier("reviewDay")
                 if report.counts[selectedDay] == 0 {
-                    Text("No tasks completed").foregroundStyle(.secondary)
+                    Text("No tasks completed").foregroundStyle(Color.commandSecondary)
                 }
                 ForEach(report.completed.filter { $0.completed?.day == day.day }) { task in
                     Label(task.title, systemImage: "checkmark").font(.subheadline)
@@ -162,32 +164,58 @@ private struct CompletionChart: View {
     @Binding var selection: Int?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @Environment(\.dynamicTypeSize) private var size
+    @ScaledMetric(relativeTo: .subheadline) private var dayWidth = 44
+
     var body: some View {
         let peak = max(1, counts.max() ?? 1)
-        HStack(spacing: 0) {
+        let rows = size > .xLarge || peak >= 100
+        let layout = rows ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 0))
+        layout {
             ForEach(0..<7, id: \.self) { index in
                 let day = start.days(index)
+                let ratio = CGFloat(counts[index]) / CGFloat(peak)
+                let tint = Color.command.opacity(selection == nil || selection == index ? 1 : 0.3)
                 Button {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                         selection = selection == index ? nil : index
                     }
                 } label: {
-                    VStack {
-                        Text(counts[index], format: .number).font(.subheadline.weight(.medium))
-                        GeometryReader { bounds in
-                            let ratio = CGFloat(counts[index]) / CGFloat(peak)
-                            ZStack(alignment: .bottom) {
-                                RoundedRectangle(cornerRadius: 7).fill(Color.secondary.opacity(0.12))
-                                if counts[index] > 0 {
-                                    RoundedRectangle(cornerRadius: 7)
-                                        .fill(Color.command.opacity(selection == nil || selection == index ? 1 : 0.3))
-                                        .frame(height: max(2, bounds.size.height * ratio))
-                                }
+                    Group {
+                        if rows {
+                            HStack(spacing: 12) {
+                                Text(day, format: .dateTime.weekday(.abbreviated))
+                                    .frame(minWidth: dayWidth, alignment: .leading)
+                                GeometryReader { bounds in
+                                    Capsule().fill(Color.secondary.opacity(0.14))
+                                        .overlay(alignment: .leading) {
+                                            if ratio > 0 {
+                                                Capsule().fill(tint).frame(width: max(2, bounds.size.width * ratio))
+                                            }
+                                        }
+                                }.frame(height: 12)
+                                Text(counts[index], format: .number)
+                                    .monospacedDigit().fixedSize()
                             }
-                            .frame(width: bounds.size.width * 0.58, height: bounds.size.height)
-                            .frame(maxWidth: .infinity)
+                            .font(.subheadline.weight(.medium))
+                            .frame(minHeight: 44)
+                        } else {
+                            VStack {
+                                Text(counts[index], format: .number).font(.subheadline.weight(.medium))
+                                GeometryReader { bounds in
+                                    RoundedRectangle(cornerRadius: 7).fill(Color.secondary.opacity(0.12))
+                                        .overlay(alignment: .bottom) {
+                                            if ratio > 0 {
+                                                RoundedRectangle(cornerRadius: 7).fill(tint)
+                                                    .frame(height: max(2, bounds.size.height * ratio))
+                                            }
+                                        }
+                                        .frame(width: bounds.size.width * 0.58, height: bounds.size.height)
+                                        .frame(maxWidth: .infinity)
+                                }
+                                Text(day, format: .dateTime.weekday(.abbreviated)).font(.caption)
+                            }.frame(height: 148)
                         }
-                        Text(day, format: .dateTime.weekday(.abbreviated)).font(.caption)
                     }
                     .foregroundStyle(selection == index ? Color.command : Color.primary)
                     .frame(maxWidth: .infinity).contentShape(Rectangle())
@@ -198,8 +226,7 @@ private struct CompletionChart: View {
                 .accessibilityValue("\(counts[index]) completed")
                 .accessibilityAddTraits(selection == index ? .isSelected : [])
             }
-        }.dynamicTypeSize(...DynamicTypeSize.xLarge)
-        .frame(height: 148)
+        }
     }
 }
 

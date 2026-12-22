@@ -8,6 +8,26 @@ enum CommandDesign {
     static let headline = Font.title
 }
 
+struct AdaptiveHeader<Title: View, Action: View>: View {
+    @ViewBuilder var title: Title
+    @ViewBuilder var action: Action
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack {
+                title
+                Spacer(minLength: 8)
+                action
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                title
+                action
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct CommandDate: ToolbarContent {
     let title: String
 
@@ -42,6 +62,14 @@ extension Color {
     }
 
     static let command = Color("AccentColor")
+    static let commandSecondary = Color(uiColor: UIColor { traits in
+        let highContrast = traits.accessibilityContrast == .high
+        if traits.userInterfaceStyle == .dark {
+            return UIColor(white: highContrast ? 0.93 : 0.78, alpha: 1)
+        }
+        return UIColor.black.withAlphaComponent(highContrast ? 0.82 : 0.68)
+    })
+
     // Stored area colors use stable indices independent of the app accent.
     static let palette: [Color] = [.purple, .blue, .indigo, .orange, .green, .pink, .teal, .cyan]
 }
@@ -76,7 +104,7 @@ struct MetricReadout: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(value).font(.subheadline.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-            Text(title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            Text(title).font(.caption2).foregroundStyle(Color.commandSecondary).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -103,7 +131,7 @@ struct EmptyNote: View {
     var body: some View {
         Label(title, systemImage: symbol)
             .font(.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.commandSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -222,10 +250,10 @@ struct TaskRow: View {
                         }
                         if !done && task.due != nil {
                             if !size.isAccessibilitySize { Spacer(minLength: 0) }
-                            Text(dueText).foregroundStyle(task.due! < data.now ? Color.red : .secondary)
+                            Text(dueText).foregroundStyle(task.due! < data.now ? Color.red : .commandSecondary)
                         }
                     }
-                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    .font(.caption.weight(.medium)).foregroundStyle(Color.commandSecondary)
                 }
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
@@ -262,11 +290,11 @@ struct GoalRow: View {
                 HStack {
                     Text(goal.title).fontWeight(.medium)
                     Spacer()
-                    Text(goal.progress, format: .percent.precision(.fractionLength(0))).foregroundStyle(.secondary)
+                    Text(goal.progress, format: .percent.precision(.fractionLength(0))).foregroundStyle(Color.commandSecondary)
                 }
                 ProgressView(value: goal.progress).tint(goal.area?.tint ?? .command)
                 Text("\(goal.current.formatted()) of \(goal.target.formatted()) \(goal.unit)")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(Color.commandSecondary)
             }.padding(.vertical, 6).contentShape(Rectangle())
         }.buttonStyle(.pressed)
     }

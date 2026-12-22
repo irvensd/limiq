@@ -141,7 +141,73 @@ struct TaskEditor: View {
     }
 }
 
+private struct QuickStart: Codable, Identifiable {
+    let kind: CaptureKind
+    var id: CaptureKind { kind }
+    var title: String
+    var draft: String
+    var enabled = true
+
+    static let defaults = [
+        QuickStart(kind: .note, title: "Meeting notes", draft: "Meeting: \nDecisions: \nNext steps: "),
+        QuickStart(kind: .reminder, title: "Follow up", draft: "Follow up with "),
+        QuickStart(kind: .workout, title: "Workout log", draft: "Exercise: \nSets: \nReps: \nWeight: ")
+    ]
+
+    var detail: String {
+        if let original = Self.defaults.first(where: { $0.kind == kind }), draft != original.draft, kind != .reminder {
+            return String(draft.prefix(60)).replacingOccurrences(of: "\n", with: " ")
+        }
+        return switch kind {
+        case .note: "Decisions and next steps"
+        case .reminder: "Reminder for tomorrow"
+        default: "Sets, reps and weight"
+        }
+    }
+}
+
+private struct QuickStartEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var starts: [QuickStart]
+    let save: ([QuickStart]) -> Void
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                ForEach($starts) { $start in
+                    Section(start.kind.name) {
+                        Toggle("Show in Capture", isOn: $start.enabled)
+                        TextField("Template name", text: $start.title)
+                        TextField("Starting text", text: $start.draft, axis: .vertical)
+                            .lineLimit(2...6)
+                    }
+                }
+                Button("Restore defaults") { starts = QuickStart.defaults }
+            }
+            .navigationTitle("Quick starts").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save(starts); dismiss() }
+                        .disabled(starts.contains { $0.title.trimmed.isEmpty || $0.draft.trimmed.isEmpty })
+                }
+            }
+        }
+    }
+}
+
 struct CaptureView: View {
+    @AppStorage("quickStarts.\(AppLaunch.storeName)") private var templateData = Data()
+    @State private var editingStarts = false
+    @State private var expandedID: UUID?
+    @State private var showArchived = false
+    @State private var selectItems = false
+    @State private var selectedIDs: Set<UUID> = []
+
+    private var starts: [QuickStart] {
+        (try? JSONDecoder().decode([QuickStart].self, from: templateData)) ?? QuickStart.defaults
+    }
+
     @Environment(Workspace.self) private var workspace
     @Environment(\.records) private var data
     @Environment(\.dynamicTypeSize) private var size
@@ -167,23 +233,15 @@ struct CaptureView: View {
     var body: some View {
         let inbox = data.openInbox
         let saved = focused ? inbox.first { $0.id == savedID } : nil
-        let recent = inbox.filter { $0.id != saved?.id }.prefix(3)
+        let visibleStarts = starts.filter(\.enabled)
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 9) {
                 Text("Capture").font(CommandDesign.pageTitle).accessibilityAddTraits(.isHeader)
                 composer
                 if let saved { confirmation(saved) }
                 chips
-                if saved == nil || !recent.isEmpty { recentHeader }
-                if inbox.isEmpty {
-                    Text("Nothing captured yet.").font(.subheadline).foregroundStyle(Color.commandSecondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 8)
-                } else {
-                    VStack(spacing: 10) {
-                        ForEach(recent) { item in captureRow(item) }
-                    }
-                }
+                if !visibleStarts.isEmpty { quickStarts(visibleStarts) }
+                inboxSection(inbox, saved: saved)
             }
             .padding(.horizontal, 20)
             .padding(.top, 8)
@@ -195,6 +253,9 @@ struct CaptureView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItemGroup(placement: .topBarTrailing) { captureHeader } }
         .scrollPosition($position)
+        .onChange(of: expandedID) { _, id in
+            if let id { position.scrollTo(id: id, anchor: .center) }
+        }
         .onChange(of: text) { _, value in
             if !value.isEmpty { savedID = nil }
         }
@@ -210,13 +271,17 @@ struct CaptureView: View {
             }
         }
         .onAppear {
-            focused = true
             if !sermonCapture, kind == .sermon { kind = .task }
         }
         .onChange(of: sermonCapture) { _, on in
             if !on, kind == .sermon { kind = .task }
         }
         .sheet(isPresented: $showDate) { dateSheet }
+        .sheet(isPresented: $editingStarts) {
+            QuickStartEditor(starts: starts) { updated in
+                if let encoded = try? JSONEncoder().encode(updated) { templateData = encoded }
+            }
+        }
     }
 
     @ViewBuilder private var captureHeader: some View {
@@ -232,6 +297,7 @@ struct CaptureView: View {
                 }
             }
             Divider()
+            Button("Edit quick starts", systemImage: "slider.horizontal.3") { editingStarts = true }
             Button("Detailed task", systemImage: "checklist") { workspace.editor = .task() }
         } label: {
             Image(systemName: "plus")
@@ -240,7 +306,7 @@ struct CaptureView: View {
     }
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 6) {
             TextField("", text: $text, axis: .vertical)
                 .lineLimit(2...6)
                 .focused($focused)
@@ -283,7 +349,7 @@ struct CaptureView: View {
                         .font(.headline.weight(.bold))
                         .foregroundStyle(Color(uiColor: .systemBackground))
                         .frame(width: 44, height: 44)
-                        .background(text.trimmed.isEmpty ? Color(.systemGray3) : Color(uiColor: .label), in: Circle())
+                        .background(text.trimmed.isEmpty ? Color(.systemGray3) : Color.command, in: Circle())
                 }
                 .disabled(text.trimmed.isEmpty)
                 .accessibilityIdentifier("captureSend")
@@ -293,7 +359,7 @@ struct CaptureView: View {
             .foregroundStyle(Color.commandSecondary)
             .buttonStyle(.plain)
         }
-        .padding(16)
+        .padding(.horizontal, 16).padding(.vertical, 10)
         .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.primary.opacity(0.16)))
     }
@@ -337,44 +403,138 @@ struct CaptureView: View {
         }
     }
 
-    private var recentHeader: some View {
-        HStack {
-            Text("Recent captures").font(CommandDesign.sectionTitle)
-            Spacer()
-            NavigationLink { CaptureList() } label: {
-                HStack(spacing: 4) {
-                    Text("View all")
-                    Image(systemName: "chevron.right").font(.caption.bold())
+    private func quickStarts(_ templates: [QuickStart]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            AdaptiveHeader {
+                Text("Quick starts").font(CommandDesign.sectionTitle).accessibilityAddTraits(.isHeader)
+            } action: {
+                Button("Edit") { editingStarts = true }
+                    .font(.subheadline.weight(.semibold)).frame(minWidth: 44, minHeight: 44)
+                    .accessibilityLabel("Edit quick starts")
+            }
+            ForEach(templates) { start in
+                Button {
+                    kind = start.kind
+                    if !text.isEmpty && !text.hasSuffix("\n") { text += "\n" }
+                    text += start.draft
+                    if kind == .reminder && due == nil { due = Date().days(1).at(9) }
+                    position.scrollTo(edge: .top)
+                    focused = true
+                } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: start.kind.symbol).frame(width: 28)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(start.title).font(.body.weight(.medium))
+                            Text(start.detail).font(.subheadline).foregroundStyle(Color.commandSecondary)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "plus").foregroundStyle(Color.command)
+                    }
+                    .padding(.vertical, 6).contentShape(Rectangle())
                 }
-                .font(.subheadline.weight(.semibold))
+                .accessibilityIdentifier("quickStart \(start.kind.rawValue)")
+                .foregroundStyle(.primary).buttonStyle(.pressed).multilineTextAlignment(.leading)
+                if start.id != templates.last?.id { Divider().padding(.leading, 42) }
             }
         }
     }
 
-    private func captureRow(_ item: InboxItem) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: item.kind.symbol)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(item.kind.tint)
-                .frame(width: 36, height: 36)
-                .background(item.kind.tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.text).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(2)
-                Text("\(item.kind.name) · \(Self.ago(item.created))")
-                    .font(.caption).foregroundStyle(Color.commandSecondary).lineLimit(1)
+    private func inboxSection(_ inbox: [InboxItem], saved: InboxItem?) -> some View {
+        let archived = data.inbox.filter(\.archived)
+        let items = showArchived ? archived : inbox.filter { $0.id != saved?.id }
+        return VStack(alignment: .leading, spacing: 6) {
+            AdaptiveHeader {
+                Text("Inbox").font(CommandDesign.sectionTitle).accessibilityAddTraits(.isHeader)
+            } action: {
+                NavigationLink { CaptureList() } label: {
+                    HStack(spacing: 4) {
+                        Text("View all")
+                        Image(systemName: "chevron.right").font(.caption.bold())
+                    }.font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                }
             }
-            Spacer(minLength: 4)
-            Button { workspace.editor = .inbox(item) } label: {
-                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
-                    .frame(width: 32, height: 32)
+            Picker("Inbox filter", selection: $showArchived) {
+                Text("Unsorted (\(inbox.count))").tag(false)
+                Text("Archived (\(archived.count))").tag(true)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Organize")
+            .pickerStyle(.segmented)
+            .onChange(of: showArchived) { clearSelection() }
+            if items.isEmpty {
+                Text(showArchived ? "No archived captures." : saved == nil ? "Inbox clear. Add a thought above." : "Saved to inbox.")
+                    .font(.subheadline).foregroundStyle(Color.commandSecondary).padding(.vertical, 10)
+            } else {
+                ForEach(items.prefix(selectItems ? items.count : 3)) { item in
+                    captureRow(item).id(item.id)
+                }
+                if selectItems {
+                    HStack {
+                        Button("Cancel") { clearSelection() }
+                        Spacer()
+                        Button(showArchived ? "Restore selected" : "Archive selected") {
+                            for item in items where selectedIDs.contains(item.id) { item.archived = !showArchived }
+                            if workspace.save() { clearSelection() }
+                        }.disabled(selectedIDs.isDisjoint(with: items.map(\.id)))
+                    }.frame(minHeight: 44)
+                } else if items.count > 1 {
+                    Button("Select items") { selectItems = true; expandedID = nil }
+                        .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                }
+            }
         }
-        .padding(12)
-        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .contextMenu {
-            Button("Delete", role: .destructive) { workspace.remove(item) }
+        .scrollTargetLayout()
+    }
+
+    private func clearSelection() {
+        selectItems = false
+        selectedIDs.removeAll()
+        expandedID = nil
+    }
+
+    private func captureRow(_ item: InboxItem) -> some View {
+        let expanded = expandedID == item.id
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                if selectItems {
+                    if !selectedIDs.insert(item.id).inserted { selectedIDs.remove(item.id) }
+                } else {
+                    expandedID = expanded ? nil : item.id
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: item.kind.symbol).font(.body.weight(.medium))
+                        .foregroundStyle(item.kind.tint).frame(width: 36, height: 36)
+                        .background(item.kind.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.text).font(.body.weight(.medium)).lineLimit(expanded ? nil : 2)
+                        Text("\(item.kind.name) · \(Self.ago(item.created))")
+                            .font(.caption).foregroundStyle(Color.commandSecondary)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: selectItems ? (selectedIDs.contains(item.id) ? "checkmark.circle.fill" : "circle") :
+                            (expanded ? "chevron.down" : "chevron.right"))
+                        .font(.subheadline).foregroundStyle(Color.commandSecondary)
+                }.padding(.vertical, 10).contentShape(Rectangle())
+            }
+            .foregroundStyle(.primary).buttonStyle(.pressed).multilineTextAlignment(.leading)
+            .accessibilityIdentifier("captureRow \(item.text)")
+            .accessibilityAddTraits(selectedIDs.contains(item.id) ? .isSelected : [])
+            .contextMenu { Button("Delete", role: .destructive) { workspace.remove(item) } }
+            if expanded {
+                let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 18))
+                layout {
+                    if !item.archived {
+                        Button("Make task") { workspace.editor = .task(area: item.area, inbox: item) }
+                            .frame(minHeight: 44)
+                        Button("Move") { workspace.editor = .inbox(item) }.frame(minHeight: 44)
+                    }
+                    Button(item.archived ? "Restore" : "Archive") {
+                        item.archived.toggle()
+                        if workspace.save() { expandedID = nil }
+                    }.frame(minHeight: 44)
+                }
+                .font(.subheadline.weight(.semibold))
+                .padding(.leading, size.isAccessibilitySize ? 0 : 48)
+            }
         }
     }
 
@@ -420,6 +580,8 @@ struct CaptureView: View {
         if workspace.save() {
             text = ""
             self.due = nil
+            clearSelection()
+            showArchived = false
             savedID = item.id
             position.scrollTo(edge: .top)
             workspace.feedback += 1
@@ -459,7 +621,7 @@ private struct CaptureChip: View {
         }
         .foregroundStyle(.primary)
         .frame(maxWidth: .infinity, minHeight: 48)
-        .padding(.vertical, 8)
+        .padding(.vertical, 4)
         .padding(.horizontal, 2)
         .background(selected ? Color.command.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(selected ? Color.command.opacity(0.5) : .clear, lineWidth: 1.5))

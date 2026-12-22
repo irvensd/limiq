@@ -229,10 +229,37 @@ enum Editor: Identifiable {
 
     init(_ context: ModelContext) { self.context = context }
 
+    // Keep presentation history local. Store only IDs and save dates, never item content.
+    private var recentKey: String { "workspaceEdits.\(AppLaunch.storeName)" }
+    var editDates: [String: Date] {
+        UserDefaults.standard.dictionary(forKey: recentKey) as? [String: Date] ?? [:]
+    }
+
+    private func changedIDs() -> [UUID] {
+        (context.insertedModelsArray + context.changedModelsArray).compactMap { model in
+            switch model {
+            case let item as Project: item.id
+            case let item as TaskItem: item.id
+            case let item as Goal: item.id
+            case let item as Routine: item.id
+            case let item as InboxItem: item.id
+            case let item as CustomEntry: item.id
+            default: nil
+            }
+        }
+    }
+
     @discardableResult func save(close: Bool = false) -> Bool {
         do {
+            let edits = changedIDs()
             try context.save()
             now = .now
+            if !edits.isEmpty {
+                var dates = editDates
+                for id in edits { dates[id.uuidString] = now }
+                let newest = dates.sorted { $0.value > $1.value }.prefix(40)
+                UserDefaults.standard.set(Dictionary(uniqueKeysWithValues: newest.map { ($0.key, $0.value) }), forKey: recentKey)
+            }
             if close { editor = nil }
             return true
         } catch {

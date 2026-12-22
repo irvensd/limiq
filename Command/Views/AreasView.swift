@@ -19,6 +19,7 @@ private enum WorkspacePin {
 struct WorkspaceHome: View {
     @AppStorage(WorkspacePin.key) private var pinnedID = ""
     @State private var choosingProject = false
+    @State private var recentEntry: CustomEntry?
 
     private var activeProjects: [Project] {
         data.projects.filter { $0.status == .active && $0.area?.archived != true }
@@ -36,31 +37,20 @@ struct WorkspaceHome: View {
         let modules = ModuleStore.load().items.compactMap { $0.enabled && $0.id.available ? $0.id : nil }
         let folders = data.hubs.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         let pinned = modules.contains(.projects) ? activeProjects.first { $0.id.uuidString == pinnedID } : nil
-        let visible = modules.filter { $0 != .projects || pinned == nil }
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Workspace").font(CommandDesign.pageTitle)
                     .accessibilityAddTraits(.isHeader).padding(.vertical, 12)
                 if let pinned {
                     AdaptiveHeader {
-                        Text("Pinned").font(CommandDesign.sectionTitle).accessibilityAddTraits(.isHeader)
+                        Text("Pinned project").font(CommandDesign.sectionTitle).accessibilityAddTraits(.isHeader)
                     } action: {
-                        NavigationLink("All projects") { ProjectsHome() }
+                        Button("Change") { choosingProject = true }
                             .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
-                            .accessibilityIdentifier("openModule projects")
                     }
-                    NavigationLink { ProjectDetailView(project: pinned) } label: {
-                        featured(pinned)
-                    }
-                    .buttonStyle(.pressed)
-                    .accessibilityIdentifier("featuredProject")
-                    .contextMenu {
-                        Button("Change project", systemImage: "arrow.triangle.2.circlepath") { choosingProject = true }
-                        Button("Unpin", systemImage: "pin.slash") { pinnedID = "" }
-                    }
-                    .padding(.bottom, 20)
+                    featured(pinned).padding(.bottom, 10)
                 }
-                if !visible.isEmpty || !folders.isEmpty {
+                if !modules.isEmpty || !folders.isEmpty {
                     AdaptiveHeader {
                         Text("My workspace").font(CommandDesign.sectionTitle).accessibilityAddTraits(.isHeader)
                     } action: {
@@ -77,10 +67,14 @@ struct WorkspaceHome: View {
                         Button("Choose modules") { showModuleSettings = true }.buttonStyle(CommandActionStyle())
                     }
                 }
-                ForEach(visible) { id in
+                ForEach(modules) { id in
                     let (detail, progress) = summary(id)
                     NavigationLink { ModuleScreen(id: id) } label: {
-                        workspaceRow(id.title, detail: detail, symbol: id.symbol, tint: .primary, progress: progress)
+                        if pinned != nil && !size.isAccessibilitySize {
+                            compactRow(id, detail: detail, progress: progress)
+                        } else {
+                            workspaceRow(id.title, detail: detail, symbol: id.symbol, tint: .primary, progress: progress)
+                        }
                     }
                     .accessibilityIdentifier("openModule \(id.rawValue)")
                     .buttonStyle(.pressed)
@@ -94,9 +88,15 @@ struct WorkspaceHome: View {
                     .accessibilityIdentifier("openWorkspace \(hub.name)")
                     .buttonStyle(.pressed)
                 }
+                recentSection(modules: modules, pinned: pinned)
             }
             .padding(.horizontal, CommandDesign.gutter)
             .padding(.bottom, 16)
+        }
+        .sheet(item: $recentEntry) { entry in
+            if let hub = data.hubs.first(where: { $0.id == entry.workspaceID }) {
+                NavigationStack { CustomEntryEditor(hub: hub, entry: entry) }
+            }
         }
         .sheet(isPresented: $choosingProject) {
             NavigationStack {
@@ -163,31 +163,173 @@ struct WorkspaceHome: View {
         let tasks = project.tasks.filter { $0.active && !$0.waiting }
         let total = steps.isEmpty ? tasks.count : steps.count
         let done = steps.isEmpty ? tasks.filter { $0.completed != nil }.count : steps.filter(\.done).count
-        let next = steps.first { !$0.done }?.title ?? Ranking.ordered(tasks, now: data.now).first?.title
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("Projects", systemImage: "folder.fill").font(.subheadline.weight(.semibold))
-                Spacer()
-                Image(systemName: "chevron.right").font(.caption.bold())
-            }.foregroundStyle(Color.command)
-            Text(project.title).font(CommandDesign.headline)
-            if total > 0 {
-                Text("\(done) of \(total) \(steps.isEmpty ? "tasks" : "milestones")")
-                    .font(.subheadline).foregroundStyle(Color.commandSecondary)
-                ProgressView(value: Double(done), total: Double(total)).tint(Color.command)
-                    .accessibilityHidden(true)
+        let milestone = steps.first { !$0.done }
+        let task = Ranking.ordered(tasks, now: data.now).first
+        let next = milestone?.title ?? task?.title
+        let progress = Metrics.fraction(Double(done), Double(total))
+        return VStack(spacing: 12) {
+            NavigationLink { ProjectDetailView(project: project) } label: {
+                HStack(spacing: 12) {
+                    if !size.isAccessibilitySize {
+                        Image(systemName: "folder.fill").font(.title2).accessibilityHidden(true)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(project.title).font(.headline)
+                        Text(total == 0 ? "Add a milestone or task" : "\(done) of \(total) \(steps.isEmpty ? "tasks" : "milestones")")
+                            .font(.subheadline).foregroundStyle(Color.commandSecondary)
+                    }
+                    Spacer(minLength: 0)
+                    if total > 0 && !size.isAccessibilitySize {
+                        Ring(value: progress, color: .command, width: 5)
+                            .frame(width: 50, height: 50)
+                            .overlay { Text(progress, format: .percent.precision(.fractionLength(0))).font(.caption.bold()) }
+                            .accessibilityHidden(true)
+                    }
+                }.contentShape(Rectangle())
+            }
+            .accessibilityLabel([project.title, "\(done) of \(total)", next].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityIdentifier("featuredProject")
+            .contextMenu {
+                Button("Change project", systemImage: "arrow.triangle.2.circlepath") { choosingProject = true }
+                Button("Unpin", systemImage: "pin.slash") { pinnedID = "" }
             }
             if let next {
-                Text("Next · \(next)").font(.subheadline.weight(.medium))
-            } else {
-                Text(total == 0 ? "Add a milestone or task" : "All steps complete").font(.subheadline)
+                Divider()
+                Button {
+                    if let milestone, let index = project.milestones.firstIndex(where: { $0.id == milestone.id }) {
+                        project.milestones[index].done = true
+                        if workspace.save() { workspace.feedback += 1 }
+                    } else if let task {
+                        workspace.toggle(task, in: data)
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "circle").foregroundStyle(Color.commandSecondary)
+                        Text(next).font(.body)
+                        Spacer(minLength: 0)
+                        if milestone == nil, let due = task?.due {
+                            Text(due, format: .dateTime.month().day()).font(.caption).foregroundStyle(Color.command)
+                        }
+                    }
+                    .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Complete \(next)")
+                .accessibilityIdentifier("completeFeatured")
             }
         }
+        .buttonStyle(.pressed)
         .foregroundStyle(.primary)
         .multilineTextAlignment(.leading)
-        .padding(.vertical, 12)
-        .overlay(alignment: .bottom) { Rectangle().fill(Color(uiColor: .separator)).frame(height: 0.5) }
+        .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, next == nil ? 16 : 8)
+        .background(Color.command.opacity(0.055), in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private struct Recent: Identifiable {
+        let id: UUID
+        let title: String
+        let symbol: String
+        let date: Date
+        let open: () -> Void
+    }
+
+    private func recentItems(modules: [ModuleID], pinned: Project?) -> [Recent] {
+        let edits = workspace.editDates
+        var items: [Recent] = []
+        func add(_ id: UUID, _ title: String, _ symbol: String, created: Date? = nil, open: @escaping () -> Void) {
+            guard let date = edits[id.uuidString] ?? created else { return }
+            items.append(Recent(id: id, title: title, symbol: symbol, date: date, open: open))
+        }
+        if modules.contains(.projects) {
+            for project in activeProjects where project.id != pinned?.id {
+                add(project.id, project.title, "folder") { workspace.editor = .project(project) }
+            }
+            for task in data.tasks where task.open {
+                add(task.id, task.title, "checkmark.circle", created: task.created) { workspace.editor = .task(task) }
+            }
+        }
+        if modules.contains(.notes) {
+            for item in data.openInbox where item.kind == .note || item.kind == .idea {
+                add(item.id, item.text, item.kind.symbol, created: item.created) { workspace.editor = .inbox(item) }
+            }
+        }
+        if modules.contains(.goals) {
+            for goal in data.activeGoals {
+                if let area = goal.area {
+                    add(goal.id, goal.title, "target") { workspace.editor = .goal(goal, area: area) }
+                }
+            }
+        }
+        if modules.contains(.routines) {
+            for routine in data.routines where routine.area?.archived != true {
+                add(routine.id, routine.title, "repeat") { workspace.editor = .routine(routine) }
+            }
+        }
+        for entry in data.entries {
+            if data.hubs.contains(where: { $0.id == entry.workspaceID }) {
+                add(entry.id, entry.title, "doc.text", created: entry.created) { recentEntry = entry }
+            }
+        }
+        return Array(items.sorted { $0.date > $1.date }.prefix(3))
+    }
+
+    @ViewBuilder private func recentSection(modules: [ModuleID], pinned: Project?) -> some View {
+        let items = recentItems(modules: modules, pinned: pinned)
+        if !items.isEmpty {
+            Text("Recently edited").font(CommandDesign.sectionTitle).accessibilityAddTraits(.isHeader)
+                .padding(.top, 22).padding(.bottom, 6)
+            ForEach(items) { item in
+                Button(action: item.open) {
+                    HStack(spacing: 12) {
+                        Image(systemName: item.symbol).frame(width: 24).accessibilityHidden(true)
+                        Text(item.title).lineLimit(size.isAccessibilitySize ? nil : 2)
+                        Spacer(minLength: 0)
+                        Group {
+                            if Date.now.timeIntervalSince(item.date) < 60 {
+                                Text("Just now")
+                            } else {
+                                Text(item.date, format: .relative(presentation: .numeric, unitsStyle: .abbreviated))
+                            }
+                        }
+                        .font(.caption).foregroundStyle(Color.commandSecondary)
+                    }
+                    .frame(minHeight: 48).contentShape(Rectangle())
+                }
+                .multilineTextAlignment(.leading).foregroundStyle(.primary).buttonStyle(.pressed)
+            }
+        }
+    }
+
+    private func compactRow(_ id: ModuleID, detail: String, progress: Double?) -> some View {
+        let status: String
+        switch id {
+        case .projects: status = "\(activeProjects.count) active"
+        case .goals: status = progress?.formatted(.percent.precision(.fractionLength(0))) ?? ""
+        case .routines where data.routines.isEmpty: status = "None today"
+        default: status = detail == id.homeDetail ? "" : detail
+        }
+        return HStack(spacing: 12) {
+            Image(systemName: id.symbol).font(.body.weight(.medium))
+                .frame(width: 36, height: 36)
+                .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
+                .accessibilityHidden(true)
+            AdaptiveHeader {
+                Text(id.title).font(.body.weight(.medium))
+            } action: {
+                if !status.isEmpty {
+                    Text(status).font(.subheadline).foregroundStyle(Color.commandSecondary)
+                }
+            }
+            Image(systemName: "chevron.right").font(.caption.bold())
+                .foregroundStyle(Color.commandSecondary).accessibilityHidden(true)
+        }
+        .foregroundStyle(.primary)
+        .padding(.vertical, 7)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Color(uiColor: .separator)).frame(height: 0.5).padding(.leading, 48)
+        }
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(id.title + ", " + detail)
     }
 
     private func workspaceRow(_ title: String, detail: String, symbol: String, tint: Color, progress: Double? = nil) -> some View {
@@ -209,7 +351,7 @@ struct WorkspaceHome: View {
             }
             Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.commandSecondary).accessibilityHidden(true)
         }
-        .padding(.vertical, 14)
+        .padding(.vertical, 10)
         .overlay(alignment: .bottom) { Rectangle().fill(Color(uiColor: .separator)).frame(height: 0.5).padding(.leading, size.isAccessibilitySize ? 0 : 60) }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)

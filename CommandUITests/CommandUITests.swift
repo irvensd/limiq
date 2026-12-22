@@ -12,7 +12,7 @@ import XCTest
         if name.contains("testVisual") {
             let large = name.contains("Large")
             app.launchEnvironment["COMMAND_VISUAL"] = "1"
-            app.launchArguments += ["-appearance", large ? "1" : "2", "-UIPreferredContentSizeCategoryName",
+            app.launchArguments += ["-appearance", (large || name.contains("Light")) ? "1" : "2", "-UIPreferredContentSizeCategoryName",
                                     large ? "UICTContentSizeCategoryAccessibilityL" : "UICTContentSizeCategoryL"]
         }
         app.launch()
@@ -20,6 +20,85 @@ import XCTest
 
     func testVisualDark() { checkScreens("Dark") }
     func testVisualLarge() { checkScreens("Large") }
+
+    func testVisualWorkspaceCaptureLight() { checkWorkspaceCapture("Light") }
+    func testVisualWorkspaceCaptureDark() { checkWorkspaceCapture("Dark") }
+
+    func testCaptureBatchArchiveAndRestore() {
+        let tab = app.tabBars.buttons["Capture"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 45))
+        tab.tap()
+        let field = app.textFields["captureText"]
+        field.tap()
+        for text in ["First idea", "Second idea"] {
+            field.typeText(text)
+            app.buttons["captureSend"].tap()
+            XCTAssertTrue(app.buttons["openSavedCapture"].waitForExistence(timeout: 10))
+        }
+        app.staticTexts["Capture"].firstMatch.tap()
+        app.swipeUp()
+        for action in ["Archive", "Restore"] {
+            app.buttons["Select items"].tap()
+            app.buttons["captureRow First idea"].tap()
+            app.buttons["captureRow Second idea"].tap()
+            app.buttons[action + " selected"].tap()
+            let destination = action == "Archive" ? "Archived (2)" : "Unsorted (2)"
+            let filter = app.segmentedControls.buttons[destination]
+            XCTAssertTrue(filter.waitForExistence(timeout: 8))
+            filter.tap()
+        }
+        app.buttons["captureRow First idea"].tap()
+        app.buttons["Make task"].tap()
+        XCTAssertTrue(titleField.waitForExistence(timeout: 10))
+        XCTAssertEqual(titleField.value as? String, "First idea")
+        app.buttons["save"].tap()
+        XCTAssertTrue(app.segmentedControls.buttons["Unsorted (1)"].waitForExistence(timeout: 8))
+    }
+
+    private func checkWorkspaceCapture(_ mode: String) {
+        let tabs = app.tabBars.buttons
+        XCTAssertTrue(tabs["Workspace"].waitForExistence(timeout: 45))
+        tabs["Workspace"].tap()
+        let pin = app.buttons["pinProject"]
+        XCTAssertTrue(pin.waitForExistence(timeout: 15))
+        func shot(_ screen: String) {
+            Thread.sleep(forTimeInterval: 1.2)
+            snapshot(mode + " " + screen)
+        }
+        shot("Unpinned")
+        pin.tap()
+        app.buttons["pinChoice Leadership summit"].tap()
+        let project = app.buttons["featuredProject"]
+        XCTAssertTrue(project.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Recently edited"].exists)
+        shot("Workspace")
+        tabs["Capture"].tap()
+        let row = app.buttons["captureRow Explore a mentoring breakfast for new leaders"]
+        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        shot("Capture")
+        row.tap()
+        XCTAssertTrue(app.buttons["Archive"].waitForExistence(timeout: 5))
+        shot("Expanded")
+        app.buttons["Archive"].tap()
+        let archived = app.segmentedControls.buttons["Archived (1)"]
+        XCTAssertTrue(archived.waitForExistence(timeout: 8))
+        archived.tap()
+        row.tap()
+        app.buttons["Restore"].tap()
+        XCTAssertTrue(app.segmentedControls.buttons["Unsorted (1)"].waitForExistence(timeout: 8))
+        app.buttons["quickStart note"].tap()
+        let field = app.textFields["captureText"]
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue((field.value as? String)?.contains("Decisions") == true)
+        shot("Template")
+        app.buttons["captureSend"].tap()
+        XCTAssertTrue(app.buttons["openSavedCapture"].waitForExistence(timeout: 10))
+        app.staticTexts["Capture"].firstMatch.tap()
+        XCTAssertTrue(app.segmentedControls.buttons["Unsorted (2)"].waitForExistence(timeout: 8))
+        tabs["Workspace"].tap()
+        app.buttons["completeFeatured"].tap()
+        XCTAssertTrue(project.label.contains("Rehearse on stage"))
+    }
 
     private func checkScreens(_ variant: String) {
         let tabs = app.tabBars.buttons
@@ -232,7 +311,7 @@ import XCTest
         snapshot("Capture saved")
         relaunch()
         app.tabBars.buttons["Capture"].tap()
-        XCTAssertTrue(app.staticTexts["Hold the retreat idea"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["captureRow Hold the retreat idea"].waitForExistence(timeout: 8))
     }
 
     func testDailyPlanSchedulesAndSurvivesRelaunch() {
@@ -528,7 +607,7 @@ import XCTest
         field.tap()
         field.typeText("Hold this")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
-        app.staticTexts["Recent captures"].tap()
+        app.staticTexts["Capture"].firstMatch.tap()
         let keyboard = app.keyboards.firstMatch
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == FALSE"), object: keyboard)
         wait(for: [gone], timeout: 3)

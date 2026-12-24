@@ -45,6 +45,26 @@ struct CommandApp: App {
                 AppLaunch.onboardingComplete = true
             }
             #if DEBUG
+            if testID != nil, let state = ProcessInfo.processInfo.environment["COMMAND_WORKSPACE"] {
+                let ids: [ModuleID] = [.projects, .goals, .routines, .notes]
+                ModuleStore.save(ModuleLayout(items: (ids + [.training]).map {
+                    .init(id: $0, enabled: state == "populated" && ids.contains($0), pinned: false)
+                }))
+                if state == "populated" && areaCount == 0 {
+                    let context = store.mainContext
+                    try FirstRun.loadExamples(context, now: Date().at(8))
+                    if let project = try context.fetch(FetchDescriptor<Project>()).first(where: { $0.title == "Leadership summit" }) {
+                        UserDefaults.standard.set(project.id.uuidString, forKey: "workspaceProject."+AppLaunch.storeName)
+                        for title in ["Send revised speaker notes", "Confirm room booking"] {
+                            let task = TaskItem(title, area: project.area)
+                            task.project = project
+                            if title == "Confirm room booking" { task.completed = .now }
+                            context.insert(task)
+                        }
+                        try context.save()
+                    }
+                }
+            }
             if testID != nil, areaCount == 0, ProcessInfo.processInfo.environment["COMMAND_AGENDA"] == "full" {
                 let context = store.mainContext
                 let area = try context.fetch(FetchDescriptor<LifeArea>()).first { $0.name == "Public Speaking" }
@@ -123,7 +143,11 @@ struct CommandTabs: View {
     @Query(sort: \CustomEntry.created, order: .reverse) private var entries: [CustomEntry]
     @Query(sort: \EntryMomentRecord.entryID) private var moments: [EntryMomentRecord]
     @Query(sort: \FolderShare.workspaceID) private var shares: [FolderShare]
+    #if DEBUG
+    @State private var tab = AppLaunch.storeName.hasPrefix("UITest-") && ProcessInfo.processInfo.environment["COMMAND_WORKSPACE"] != nil ? 1 : 0
+    #else
     @State private var tab = 0
+    #endif
     @AppStorage("appearance") private var appearance = 0
 
     private func dashboardRecords(_ records: Records) -> Records {

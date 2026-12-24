@@ -37,6 +37,286 @@ struct WorkspaceHome: View {
         let modules = ModuleStore.load().items.compactMap { $0.enabled && $0.id.available ? $0.id : nil }
         let folders = data.hubs.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         let pinned = modules.contains(.projects) ? activeProjects.first { $0.id.uuidString == pinnedID } : nil
+        Group {
+            if verticalBars { duo(modules, folders, pinned) } else { standard(modules, folders, pinned) }
+        }
+        .sheet(item: $recentEntry) { entry in
+            if let hub = data.hubs.first(where: { $0.id == entry.workspaceID }) {
+                NavigationStack { CustomEntryEditor(hub: hub, entry: entry) }
+            }
+        }
+        .sheet(isPresented: $choosingProject) {
+            NavigationStack {
+                List(activeProjects) { project in
+                    Button {
+                        pinnedID = project.id.uuidString
+                        choosingProject = false
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Text(project.title).foregroundStyle(.primary)
+                            if let area = project.area { Text(area.name).font(.caption).foregroundStyle(Color.commandSecondary) }
+                        }
+                    }
+                    .accessibilityIdentifier("pinChoice \(project.title)")
+                }
+                .navigationTitle("Pin a project")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("Cancel") { choosingProject = false } }
+            }.presentationDetents([.medium, .large])
+        }
+        .commandScreen()
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItemGroup(placement: .topBarTrailing) { header } }
+        .navigationDestination(isPresented: $showModuleSettings) { ModuleSettings() }
+        .navigationDestination(isPresented: $showSearch) { SearchHome() }
+        .sheet(isPresented: $creatingWorkspace) {
+            NavigationStack { CustomWorkspaceEditor(hub: nil, initialName: starter) }
+        }
+    }
+
+    private enum Selection: Hashable {
+        case project(UUID), module(ModuleID), folder(UUID)
+    }
+
+    @Environment(\.usesVerticalToolbar) private var verticalBars
+    @State private var selection: Selection?
+    @State private var starter = ""
+
+    private func duo(_ modules: [ModuleID], _ folders: [CustomWorkspace], _ pin: Project?) -> some View {
+        let empty = modules.isEmpty && folders.isEmpty
+        let choices = [pin.map { Selection.project($0.id) }].compactMap { $0 } +
+            modules.map(Selection.module) + folders.map { Selection.folder($0.id) }
+        let current = selection.flatMap { choices.contains($0) ? $0 : nil } ?? choices.first
+        return GeometryReader { bounds in
+            let split = bounds.size.width >= 760 && !size.isAccessibilitySize
+            HStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Workspace").font(CommandDesign.pageTitle).accessibilityAddTraits(.isHeader).padding(.bottom, 28)
+                        if empty {
+                            welcome(split)
+                        } else {
+                            if let pin {
+                                pinSummary(pin, split, current)
+                            }
+                            HStack {
+                                Text("My workspace").font(CommandDesign.sectionTitle)
+                                Spacer()
+                                if pin == nil && modules.contains(.projects) && !activeProjects.isEmpty {
+                                    Button("Pin project") { choosingProject = true }.font(.subheadline)
+                                }
+                                Button("Workspace settings", systemImage: "slider.horizontal.3") {
+                                    showModuleSettings = true
+                                }.labelStyle(.iconOnly).frame(width: 44, height: 44)
+                            }
+                            ForEach(modules) { id in
+                                Button { selection = .module(id) } label: {
+                                    duoRow(id.title, id.symbol, id.tint, status(id), split && current == .module(id))
+                                }.buttonStyle(.pressed)
+                            }
+                            ForEach(folders) { hub in
+                                Button { selection = .folder(hub.id) } label: {
+                                    duoRow(hub.name, hub.symbol, .command, "", split && current == .folder(hub.id))
+                                }.buttonStyle(.pressed)
+                            }
+                            Button("New workspace", systemImage: "folder.badge.plus") {
+                                starter = ""
+                                creatingWorkspace = true
+                            }.frame(minHeight: 60)
+                            recentSection(modules: modules, pinned: pin)
+                        }
+                    }.padding(.horizontal, 24).padding(.vertical, 18)
+                }
+                .frame(width: split ? bounds.size.width * 0.41 : nil)
+                if split {
+                    Divider().padding(.vertical, 16)
+                    if let current {
+                        destination(current, split: true)
+                            .id(current).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        ScrollView { catalog.padding(28) }.frame(maxWidth: .infinity)
+                    }
+                }
+            }
+            .navigationDestination(item: Binding(get: { split ? nil : selection }, set: {
+                if !split { selection = $0 }
+            })) { value in destination(value, split: false) }
+        }
+        .onChange(of: choices) { if let selection, !choices.contains(selection) { self.selection = nil } }
+        .onChange(of: pinnedID) { selection = nil }
+    }
+
+    private func status(_ id: ModuleID) -> String {
+        switch id {
+        case .projects: return "\(activeProjects.count) active"
+        case .goals: return "\(data.activeGoals.count) active"
+        default:
+            let detail = summary(id).0
+            return detail == id.homeDetail ? "" : detail
+        }
+    }
+
+    private func duoRow(_ title: String, _ symbol: String, _ tint: Color, _ detail: String, _ selected: Bool) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol).foregroundStyle(tint).frame(width: 24)
+            AdaptiveHeader { Text(title).foregroundStyle(.primary) } action: {
+                Text(detail).font(.subheadline).foregroundStyle(Color.commandSecondary)
+            }
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+        }.foregroundStyle(.primary).frame(minHeight: 55).contentShape(Rectangle())
+            .background(selected ? Color.command.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(alignment: .bottom) { Divider().padding(.leading, 38) }
+    }
+
+    private func pinSummary(_ project: Project, _ split: Bool, _ current: Selection?) -> some View {
+        let steps = project.milestones
+        let tasks = project.tasks.filter { $0.active && !$0.waiting }
+        let done = steps.isEmpty ? tasks.filter { $0.completed != nil }.count : steps.filter(\.done).count
+        let total = steps.isEmpty ? tasks.count : steps.count
+        let next = steps.first { !$0.done }?.title ?? Ranking.ordered(tasks, now: data.now).first?.title
+        return VStack(spacing: 8) {
+            HStack {
+                Label("Pinned project", systemImage: "pin.fill").foregroundStyle(Color.command)
+                Spacer()
+                Button("Change") { choosingProject = true }
+            }.font(.subheadline.weight(.medium)).frame(minHeight: 44)
+            Button {
+                selection = split && current == .project(project.id) ? nil : .project(project.id)
+            } label: {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text(project.title).font(split ? .title3.weight(.medium) : .title)
+                        Spacer()
+                        if !split { Image(systemName: "chevron.right").font(.footnote) }
+                    }
+                    AdaptiveHeader {
+                        Text(project.area?.name ?? "Unassigned")
+                    } action: {
+                        Text("\(done) of \(total) \(steps.isEmpty ? "tasks" : "milestones")")
+                    }.font(.subheadline).foregroundStyle(Color.commandSecondary)
+                    if total > 0 { ProgressView(value: Double(done), total: Double(total)).tint(.command) }
+                    if !split, let next {
+                        HStack { Text("Next").foregroundStyle(.secondary); Text(next) }
+                    }
+                }.multilineTextAlignment(.leading).padding(split ? 14 : 0)
+                    .background(split && current == .project(project.id) ? Color.command.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 18))
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("featuredProject")
+        }.padding(.bottom, 22)
+    }
+
+    @ViewBuilder private func destination(_ value: Selection, split: Bool) -> some View {
+        switch value {
+        case .module(let id): ModuleScreen(id: id)
+        case .folder(let id):
+            if let hub = data.hubs.first(where: { $0.id == id }) { CustomWorkspaceHome(hub: hub) }
+        case .project(let id):
+            if let project = activeProjects.first(where: { $0.id == id }) {
+                if split { projectPane(project) } else { ProjectDetailView(project: project) }
+            }
+        }
+    }
+
+    private func projectPane(_ project: Project) -> some View {
+        let steps = project.milestones
+        let tasks = project.tasks.sorted { $0.created < $1.created }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(project.area?.name ?? "Unassigned").font(.subheadline).foregroundStyle(Color.command)
+                HStack {
+                    NavigationLink { ProjectDetailView(project: project) } label: {
+                        Text(project.title).font(.title.weight(.medium)).multilineTextAlignment(.leading)
+                    }.buttonStyle(.plain)
+                    Spacer()
+                    Button("Edit project", systemImage: "square.and.pencil") {
+                        workspace.editor = .project(project)
+                    }.labelStyle(.iconOnly).frame(width: 44, height: 44)
+                }.padding(.top, 10).padding(.bottom, 24)
+                HStack {
+                    Text("Milestones").font(CommandDesign.sectionTitle)
+                    Spacer()
+                    Text("\(steps.filter(\.done).count) of \(steps.count) done").font(.subheadline).foregroundStyle(Color.commandSecondary)
+                }.padding(.bottom, 8)
+                ForEach(steps) { step in
+                    Button {
+                        guard let index = project.milestones.firstIndex(where: { $0.id == step.id }) else { return }
+                        project.milestones[index].done.toggle()
+                        if workspace.save() { workspace.feedback += 1 }
+                    } label: {
+                        HStack(spacing: 14) {
+                            Image(systemName: step.done ? "checkmark.circle" : "circle").font(.title2)
+                                .foregroundStyle(step.done ? Color.command : Color.commandSecondary)
+                            Text(step.title).foregroundStyle(step.done ? Color.commandSecondary : .primary)
+                            Spacer()
+                            if steps.first(where: { !$0.done })?.id == step.id {
+                                Text("Next").font(.subheadline).foregroundStyle(Color.command)
+                            }
+                        }.frame(minHeight: 55).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityValue(step.done ? "Completed" : "Open")
+                    Divider().padding(.leading, 38)
+                }
+                HStack {
+                    Text("Tasks").font(CommandDesign.sectionTitle)
+                    Spacer()
+                    Button("New task", systemImage: "plus") {
+                        workspace.editor = .task(area: project.area, project: project)
+                    }.labelStyle(.iconOnly).frame(width: 44, height: 44)
+                }.padding(.top, 24)
+                ForEach(tasks) { task in TaskRow(task: task, showArea: false) }
+                NavigationLink("Project details") { ProjectDetailView(project: project) }.padding(.vertical, 16)
+            }.padding(30)
+        }
+    }
+
+    private func welcome(_ split: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Get started").font(.subheadline.weight(.medium)).foregroundStyle(Color.command)
+            Text("What’s on your list?").font(.title)
+            Text("Add a module to organize your work or create a space of your own.").foregroundStyle(Color.commandSecondary)
+            Button {
+                starter = ""
+                creatingWorkspace = true
+            } label: { Label("New workspace", systemImage: "plus") }
+                .buttonStyle(CommandActionStyle()).padding(.vertical, 12)
+            Divider().padding(.vertical, 12)
+            if !split { catalog }
+            Text("Ideas for custom spaces").font(CommandDesign.sectionTitle)
+            ForEach(["Speaking engagements", "Travel plans", "Reading list", "Sermon Studio"], id: \.self) { title in
+                Button { starter = title; creatingWorkspace = true } label: {
+                    HStack {
+                        Text(title).foregroundStyle(.primary)
+                        Spacer()
+                        Image(systemName: "plus").foregroundStyle(Color.command)
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var catalog: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Add a module").font(CommandDesign.sectionTitle)
+            ForEach([ModuleID.projects, .goals, .routines, .notes, .training]) { id in
+                Button {
+                    ModuleStore.save(ModuleStore.load().setting(id, enabled: true, pinned: false))
+                    workspace.now = .now
+                } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: id.symbol).foregroundStyle(id.tint).frame(width: 25)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(id.title).font(.body.weight(.medium))
+                            Text(id.homeDetail).font(.subheadline).foregroundStyle(Color.commandSecondary)
+                        }
+                        Spacer()
+                        Image(systemName: "plus.circle").foregroundStyle(Color.command).font(.title2)
+                    }.multilineTextAlignment(.leading).frame(minHeight: 58).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                Divider().padding(.leading, 39)
+            }
+        }
+    }
+
+    private func standard(_ modules: [ModuleID], _ folders: [CustomWorkspace], _ pinned: Project?) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Workspace").font(CommandDesign.pageTitle)
@@ -93,38 +373,6 @@ struct WorkspaceHome: View {
             .padding(.horizontal, CommandDesign.gutter)
             .padding(.bottom, 16)
         }
-        .sheet(item: $recentEntry) { entry in
-            if let hub = data.hubs.first(where: { $0.id == entry.workspaceID }) {
-                NavigationStack { CustomEntryEditor(hub: hub, entry: entry) }
-            }
-        }
-        .sheet(isPresented: $choosingProject) {
-            NavigationStack {
-                List(activeProjects) { project in
-                    Button {
-                        pinnedID = project.id.uuidString
-                        choosingProject = false
-                    } label: {
-                        VStack(alignment: .leading) {
-                            Text(project.title).foregroundStyle(.primary)
-                            if let area = project.area { Text(area.name).font(.caption).foregroundStyle(Color.commandSecondary) }
-                        }
-                    }
-                    .accessibilityIdentifier("pinChoice \(project.title)")
-                }
-                .navigationTitle("Pin a project")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar { Button("Cancel") { choosingProject = false } }
-            }.presentationDetents([.medium, .large])
-        }
-        .commandScreen()
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItemGroup(placement: .topBarTrailing) { header } }
-        .navigationDestination(isPresented: $showModuleSettings) { ModuleSettings() }
-        .navigationDestination(isPresented: $showSearch) { SearchHome() }
-        .sheet(isPresented: $creatingWorkspace) {
-            NavigationStack { CustomWorkspaceEditor(hub: nil) }
-        }
     }
 
     @ViewBuilder private var header: some View {
@@ -149,7 +397,7 @@ struct WorkspaceHome: View {
         .accessibilityIdentifier("workspaceMenu")
         .accessibilityLabel("More")
         Menu {
-            Button("New workspace", systemImage: "square.grid.2x2") { creatingWorkspace = true }
+            Button("New workspace", systemImage: "square.grid.2x2") { starter = ""; creatingWorkspace = true }
                 .accessibilityIdentifier("newWorkspace")
             Button("New task", systemImage: "checkmark.circle") { workspace.editor = .task() }
         } label: {
@@ -1787,6 +2035,7 @@ private struct CustomWorkspaceEditor: View {
     @Environment(\.records) private var data
     @Environment(\.dismiss) private var dismiss
     let hub: CustomWorkspace?
+    var initialName = ""
     @State private var name = ""
     @State private var symbol = "square.grid.2x2.fill"
     @State private var colorIndex = 1
@@ -1861,7 +2110,7 @@ private struct CustomWorkspaceEditor: View {
         .onAppear {
             guard !loaded else { return }
             loaded = true
-            guard let hub else { return }
+            guard let hub else { name = initialName; return }
             name = hub.name
             symbol = hub.symbol
             colorIndex = hub.colorIndex

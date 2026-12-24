@@ -1,6 +1,6 @@
 import SwiftUI
 
-private extension EnvironmentValues {
+extension EnvironmentValues {
     var usesVerticalToolbar: Bool {
         #if compiler(>=6.4)
         if #available(iOS 27.1, *) { return toolbarVerticalEdge != nil }

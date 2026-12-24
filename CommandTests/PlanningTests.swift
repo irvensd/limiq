@@ -561,6 +561,79 @@ final class PlanningTests: XCTestCase {
         XCTAssertEqual(committed.map(\.id), [task.id])
     }
 
+    @MainActor func testDatedCaptureFilesTheOriginalTaskEvenAfterRelaunch() throws {
+        let store = try ModelContainer(for: InboxItem.self, TaskItem.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let source = Workspace(store.mainContext)
+        let first = InboxItem("Call Alex", kind: .reminder)
+        let second = InboxItem("Call Alex", kind: .task)
+        XCTAssertTrue(source.capture(first, due: now))
+        XCTAssertTrue(source.capture(second, due: now))
+        let original = try XCTUnwrap(first.capturedTask)
+        let other = try XCTUnwrap(second.capturedTask)
+        XCTAssertNotEqual(original.id, other.id)
+        let data = Records(tasks: [original, other], inbox: [first, second])
+        XCTAssertEqual(LifeSearch.find("Alex", in: data).filter { $0.group == "Tasks" }.count, 2)
+        original.title = "Call Alex about invoices"
+        original.notes = "Keep these notes"
+        original.priority = .critical
+        try store.mainContext.save()
+
+        let context = ModelContext(store)
+        let workspace = Workspace(context)
+        let captures = try context.fetch(FetchDescriptor<InboxItem>())
+        let restored = try XCTUnwrap(captures.first { $0.id == first.id })
+        XCTAssertEqual(restored.capturedTask?.id, original.id)
+        workspace.fileTask(restored, area: nil, due: now, notify: false)
+        workspace.fileTask(restored, area: nil, due: nil, notify: false)
+        let tasks = try context.fetch(FetchDescriptor<TaskItem>())
+        XCTAssertEqual(tasks.count, 2)
+        let filed = try XCTUnwrap(tasks.first { $0.id == original.id })
+        XCTAssertEqual(filed.title, "Call Alex about invoices")
+        XCTAssertEqual(filed.notes, "Keep these notes")
+        XCTAssertEqual(filed.priority, .critical)
+        XCTAssertEqual(filed.due, now)
+        XCTAssertTrue(filed.notify)
+        XCTAssertEqual(try context.fetch(FetchDescriptor<InboxItem>()).map(\.id), [second.id])
+        let remaining = try XCTUnwrap(captures.first { $0.id == second.id })
+        workspace.fileTask(remaining, area: nil, due: now.days(1), notify: true)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<TaskItem>()), 2)
+        XCTAssertEqual(tasks.first { $0.id == other.id }?.due, now.days(1))
+        XCTAssertEqual(tasks.first { $0.id == other.id }?.notify, true)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<InboxItem>()), 0)
+    }
+
+    @MainActor func testDeletedCaptureTaskCanBeFiledAgain() throws {
+        let store = try ModelContainer(for: InboxItem.self, TaskItem.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = store.mainContext
+        let workspace = Workspace(context)
+        let item = InboxItem("Keep the draft", kind: .task)
+        XCTAssertTrue(workspace.capture(item, due: now))
+        workspace.remove(try XCTUnwrap(item.capturedTask))
+        XCTAssertNil(item.capturedTask)
+        workspace.fileTask(item, area: nil, due: now, notify: false)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<TaskItem>()), 1)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<InboxItem>()), 0)
+    }
+
+    @MainActor func testImportedCaptureEditsTheImportedTaskOnly() throws {
+        let store = try ModelContainer(for: InboxItem.self, TaskItem.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = store.mainContext
+        let workspace = Workspace(context)
+        let item = InboxItem("Follow up", kind: .task)
+        XCTAssertTrue(workspace.capture(item, due: now))
+        let task = try XCTUnwrap(item.capturedTask)
+        let file = try workspace.exportData(Records(tasks: [task], inbox: [item]))
+        try workspace.importData(file)
+        let copy = try XCTUnwrap(context.fetch(FetchDescriptor<InboxItem>()).first { $0.id != item.id })
+        let linked = try XCTUnwrap(copy.capturedTask)
+        XCTAssertNotEqual(linked.id, task.id)
+        workspace.fileTask(copy) { $0.title = "Edited copy" }
+        XCTAssertEqual(linked.title, "Edited copy")
+        XCTAssertEqual(task.title, "Follow up")
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<TaskItem>()), 2)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<InboxItem>()), 1)
+    }
+
     @MainActor func testInboxConversionDoesNotInsertASecondTask() throws {
         let schema = Schema([InboxItem.self, TaskItem.self, Project.self, LifeArea.self])
         let store = try ModelContainer(for: schema, configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
@@ -568,8 +641,8 @@ final class PlanningTests: XCTestCase {
         let item = InboxItem("Call the printer")
         context.insert(item)
         let workspace = Workspace(context)
-        workspace.file(item, as: InboxRouting.task(from: item, area: nil, due: nil, notify: false))
-        workspace.file(item, as: InboxRouting.task(from: item, area: nil, due: nil, notify: false))
+        workspace.fileTask(item, area: nil, due: nil, notify: false)
+        workspace.fileTask(item, area: nil, due: nil, notify: false)
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<TaskItem>()), 1)
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<InboxItem>()), 0)
         XCTAssertEqual(try context.fetch(FetchDescriptor<TaskItem>()).first?.title, "Call the printer")
@@ -1097,6 +1170,29 @@ final class PlanningTests: XCTestCase {
         XCTAssertNil(IntegrationPrefs.confirmed(defaults: defaults, store: suite)["hk"])
         XCTAssertTrue(IntegrationPrefs.separate(defaults: defaults, store: suite).contains("hk"))
         defaults.removePersistentDomain(forName: suite)
+    }
+
+    func testCalendarSelectionDistinguishesAllFromNoneAndReadsLegacyPreferences() throws {
+        let suite = "command-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = "personal"
+        func selection() -> Set<String>? {
+            IntegrationPrefs.calendarSelection(defaults: defaults, store: store)
+        }
+        XCTAssertNil(selection())
+        defaults.set([String](), forKey: "calendarIDs.\(store)")
+        XCTAssertNil(selection())
+        defaults.set(["home"], forKey: "calendarIDs.\(store)")
+        XCTAssertEqual(selection(), ["home"])
+
+        IntegrationPrefs.setCalendarSelection([], defaults: defaults, store: store)
+        XCTAssertEqual(selection(), [])
+        XCTAssertNil(IntegrationPrefs.calendarSelection(defaults: defaults, store: "other"))
+        IntegrationPrefs.setCalendarSelection(["work"], defaults: defaults, store: store)
+        XCTAssertEqual(selection(), ["work"])
+        IntegrationPrefs.setCalendarSelection(nil, defaults: defaults, store: store)
+        XCTAssertNil(selection())
     }
 
     func testBackupLeavesHealthAndCalendarPrivacyOut() throws {

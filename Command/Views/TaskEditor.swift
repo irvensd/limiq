@@ -26,11 +26,12 @@ struct TaskEditor: View {
     @FocusState private var typing: Bool
 
     init(task: TaskItem?, area: LifeArea?, project: Project?, inbox: InboxItem?, date: Date?) {
+        let task = inbox?.capturedTask ?? task
         self.task = task
         self.inbox = inbox
         _title = State(initialValue: task?.title ?? inbox?.text ?? "")
         _notes = State(initialValue: task?.notes ?? "")
-        _area = State(initialValue: task?.area ?? area)
+        _area = State(initialValue: task == nil ? area : task?.area)
         _project = State(initialValue: task?.project ?? project)
         _goal = State(initialValue: task?.goal)
         _priority = State(initialValue: task?.priority ?? .normal)
@@ -102,7 +103,7 @@ struct TaskEditor: View {
                 LabeledContent("Classification", value: classification)
                 ChecklistEditor(title: "Subtask", items: $steps, draft: $draft)
             }
-            if let task {
+            if let task, inbox == nil {
                 Section {
                     DeleteAction(title: "Delete task") { workspace.remove(task, close: true) }
                 }
@@ -122,8 +123,17 @@ struct TaskEditor: View {
     }
 
     private func save() {
+        if let inbox {
+            workspace.fileTask(inbox, update: apply)
+            return
+        }
         let item = task ?? TaskItem(title.trimmed)
         if task == nil { workspace.context.insert(item) }
+        apply(item)
+        workspace.save(close: true)
+    }
+
+    private func apply(_ item: TaskItem) {
         item.title = title.trimmed
         item.notes = notes
         item.area = area
@@ -136,8 +146,6 @@ struct TaskEditor: View {
         item.cadence = scheduled ? cadence : .never
         item.notify = scheduled && notify
         item.steps = steps.appendingDraft(draft)
-        if let inbox { workspace.context.delete(inbox) }
-        workspace.save(close: true)
     }
 }
 
@@ -564,20 +572,7 @@ struct CaptureView: View {
         guard !title.isEmpty else { return }
         let item = InboxItem(title, kind: chosen)
         item.area = area
-        workspace.context.insert(item)
-        if chosen == .workout {
-            let start = Date()
-            workspace.context.insert(WorkoutSession(title, start: start, end: start.addingTimeInterval(3600)))
-        }
-        if chosen == .sermon {
-            workspace.context.insert(Sermon(title, area: area))
-        }
-        if let due, chosen == .task || chosen == .reminder {
-            let task = TaskItem(title, area: area, due: due)
-            task.notify = chosen == .reminder
-            workspace.context.insert(task)
-        }
-        if workspace.save() {
+        if workspace.capture(item, due: due) {
             text = ""
             self.due = nil
             clearSelection()
@@ -732,10 +727,11 @@ struct InboxOrganizer: View {
 
     init(item: InboxItem) {
         self.item = item
+        let task = item.capturedTask
         _kind = State(initialValue: item.kind)
-        _area = State(initialValue: item.area)
-        _scheduled = State(initialValue: item.kind == .reminder)
-        _date = State(initialValue: Date.now.addingTimeInterval(3600))
+        _area = State(initialValue: task == nil ? item.area : task?.area)
+        _scheduled = State(initialValue: task == nil ? item.kind == .reminder : task?.due != nil)
+        _date = State(initialValue: task?.due ?? Date.now.addingTimeInterval(3600))
     }
 
     var body: some View {
@@ -752,8 +748,8 @@ struct InboxOrganizer: View {
             if scheduled { DatePicker("When", selection: $date) }
             Section {
                 Button("Keep in inbox", action: keep)
-                Button("Convert to task") { workspace.file(item, as: InboxRouting.task(from: item, area: area, due: scheduled ? date : nil, notify: false)) }
-                Button("Convert to reminder") { workspace.file(item, as: InboxRouting.task(from: item, area: area, due: date, notify: true)) }
+                Button("Convert to task") { workspace.fileTask(item, area: area, due: scheduled ? date : nil, notify: false) }
+                Button("Convert to reminder") { workspace.fileTask(item, area: area, due: date, notify: true) }
                 Button("Add to area notes") {
                     guard let area else { workspace.error = "Choose an area for this note."; return }
                     workspace.fileNote(item, in: area)

@@ -626,6 +626,54 @@ import XCTest
         XCTAssertTrue(app.buttons["openTask Call the printer"].waitForExistence(timeout: 8))
     }
 
+    private func assertSingleCapturedTask(_ query: String) {
+        relaunch()
+        app.buttons["search"].tap()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText(query)
+        let hits = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'searchHit task-'"))
+        XCTAssertTrue(hits.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertTrue(hits.firstMatch.label.contains(query))
+        snapshot("Single task \(query)")
+    }
+
+    func testDatedReminderConvertsToOneTask() {
+        app.tabBars.buttons["Capture"].tap()
+        app.buttons["quickStart reminder"].tap()
+        app.textFields["captureText"].typeText("Curlew")
+        app.buttons["captureSend"].tap()
+        app.buttons["openSavedCapture"].tap()
+        app.buttons["Convert to task"].tap()
+        assertSingleCapturedTask("Curlew")
+    }
+
+    func testDatedCaptureMakeTaskAfterRelaunch() {
+        app.tabBars.buttons["Capture"].tap()
+        app.buttons["Date"].tap()
+        app.buttons["Done"].tap()
+        let field = app.textFields["captureText"]
+        field.tap()
+        field.typeText("Send estimate")
+        app.buttons["captureSend"].tap()
+        XCTAssertTrue(app.buttons["openSavedCapture"].waitForExistence(timeout: 8))
+        relaunch()
+        app.tabBars.buttons["Capture"].tap()
+        let row = app.buttons["captureRow Send estimate"]
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        if !row.isHittable { app.swipeUp() }
+        row.tap()
+        app.buttons["Make task"].tap()
+        XCTAssertTrue(app.navigationBars["Edit task"].waitForExistence(timeout: 8))
+        snapshot("Linked deadline")
+        XCTAssertTrue(app.switches["Remind at deadline"].exists)
+        app.buttons["save"].tap()
+        XCTAssertTrue(app.segmentedControls.buttons["Unsorted (0)"].waitForExistence(timeout: 8))
+        assertSingleCapturedTask("Send estimate")
+    }
+
     func testSettingsCalendarAndDemonstrationData() {
         create("My real task")
         openSettings()
@@ -715,6 +763,56 @@ import XCTest
         relaunch()
         XCTAssertTrue(app.staticTexts["Rent"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["Also today"].exists)
+    }
+
+    func testCalendarHideAllPersistsUntilOneIsEnabled() {
+        app.launchEnvironment["COMMAND_CALENDAR_SAMPLE"] = "1"
+        relaunch()
+        let plan = app.tabBars.buttons["Plan"]
+        let work = app.staticTexts["Preview meeting"]
+        let home = app.staticTexts["Home dinner"]
+        func openCalendars() {
+            app.buttons["planMenu"].tap()
+            app.buttons["planCalendar"].tap()
+            XCTAssertTrue(app.navigationBars["Apple Calendar"].waitForExistence(timeout: 5))
+        }
+        func toggleCalendar(_ id: String, on: Bool) {
+            let toggle = app.switches["calendar.preview-\(id)"]
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+            let control = toggle.switches.firstMatch
+            (control.exists ? control : toggle).press(forDuration: 0.18)
+            let busy = app.switches["busy.preview-\(id)"]
+            let changed = on ? busy.waitForExistence(timeout: 5) : busy.waitForNonExistence(timeout: 5)
+            if !changed { snapshot("Calendar switch \(id)") }
+            XCTAssertTrue(changed, "Expected \(id) calendar visibility to be \(on)")
+        }
+        func assertHidden() {
+            XCTAssertTrue(app.staticTexts["Nothing scheduled."].waitForExistence(timeout: 8))
+            XCTAssertFalse(work.exists)
+            XCTAssertFalse(home.exists)
+        }
+
+        plan.tap()
+        XCTAssertTrue(work.waitForExistence(timeout: 8))
+        XCTAssertTrue(home.exists)
+        openCalendars()
+        toggleCalendar("home", on: false)
+        toggleCalendar("work", on: false)
+        snapshot("All calendars hidden")
+        app.buttons["Done"].tap()
+        assertHidden()
+
+        relaunch()
+        plan.tap()
+        assertHidden()
+        snapshot("Plan after relaunch")
+        openCalendars()
+        XCTAssertTrue(app.switches["calendar.preview-home"].exists)
+        toggleCalendar("work", on: true)
+        app.buttons["Done"].tap()
+        XCTAssertTrue(work.waitForExistence(timeout: 8))
+        XCTAssertFalse(home.exists)
+        snapshot("Only Work visible")
     }
 
     func testCalendarSelectionAndBusyPrivacy() {

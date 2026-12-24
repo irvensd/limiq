@@ -317,9 +317,44 @@ enum Editor: Identifiable {
         save()
     }
 
-    func file(_ item: InboxItem, as task: TaskItem) {
+    func capture(_ item: InboxItem, due: Date?) -> Bool {
+        context.insert(item)
+        switch item.kind {
+        case .task, .reminder:
+            if let due {
+                let task = InboxRouting.task(from: item, area: item.area, due: due, notify: item.kind == .reminder)
+                context.insert(task)
+                item.capturedTask = task
+            }
+        case .workout:
+            let start = Date()
+            context.insert(WorkoutSession(item.text, start: start, end: start.addingTimeInterval(3600)))
+        case .sermon:
+            context.insert(Sermon(item.text, area: item.area))
+        case .note, .idea:
+            break
+        }
+        return save()
+    }
+
+    func fileTask(_ item: InboxItem, area: LifeArea?, due: Date?, notify: Bool) {
+        fileTask(item) { task in
+            if task.area?.id != area?.id {
+                task.area = area
+                task.project = nil
+                task.goal = nil
+            }
+            task.due = due
+            task.notify = due != nil && (notify || task.notify)
+            if due == nil { task.cadence = .never }
+        }
+    }
+
+    func fileTask(_ item: InboxItem, update: (TaskItem) -> Void) {
         guard claim(item) else { return }
-        context.insert(task)
+        let task = item.capturedTask ?? TaskItem(item.text, area: item.area)
+        if item.capturedTask == nil { context.insert(task) }
+        update(task)
         context.delete(item)
         if !save(close: true) { converted.remove(item.id) }
     }
@@ -527,6 +562,7 @@ struct CommandSnapshot: Codable {
     }
     struct InboxRecord: Codable {
         var source: UUID; var text: String; var created: Date; var kind: String; var archived: Bool; var area: UUID?
+        var task: UUID?
     }
     struct FocusRecord: Codable {
         var source: UUID; var start: Date; var end: Date; var subject: String; var task: UUID?; var area: UUID?
@@ -665,7 +701,8 @@ struct CommandSnapshot: Codable {
         }
         routineLogs = data.logs.map { RoutineLogItem(routine: $0.routineID, day: $0.day, doneIDs: $0.doneIDs, finished: $0.finished) }
         inbox = data.inbox.map {
-            InboxRecord(source: $0.id, text: $0.text, created: $0.created, kind: $0.kind.rawValue, archived: $0.archived, area: $0.area?.id)
+            InboxRecord(source: $0.id, text: $0.text, created: $0.created, kind: $0.kind.rawValue,
+                        archived: $0.archived, area: $0.area?.id, task: $0.capturedTask?.id)
         }
         sessions = data.sessions.map {
             FocusRecord(source: $0.id, start: $0.start, end: $0.end, subject: $0.subject, task: $0.taskID, area: $0.area?.id)
@@ -833,6 +870,7 @@ struct CommandSnapshot: Codable {
             entry.created = item.created
             entry.archived = item.archived
             entry.area = item.area.flatMap { areasBySource[$0] }
+            entry.capturedTask = item.task.flatMap { tasksBySource[$0] }
             context.insert(entry)
         }
         for item in sessions {

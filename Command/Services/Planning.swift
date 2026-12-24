@@ -1076,11 +1076,14 @@ private struct TaskSearch: SearchSource {
     let group = "Tasks"
     func hits(matching query: String, in data: Records) -> [SearchHit] {
         var rows: [SearchHit] = []
+        var matchedTasks = Set<UUID>()
         for task in data.tasks where matches(query, task.title, task.notes, task.area?.name ?? "") {
+            matchedTasks.insert(task.id)
             let detail = task.completed == nil ? task.notes : "Done"
             rows.append(SearchHit(id: "task-\(task.id.uuidString)", group: group, title: task.title, detail: detail, target: .task(task.id)))
         }
         for item in data.inbox where !item.archived && item.kind == .task && matches(query, item.text) {
+            if let task = item.capturedTask, matchedTasks.contains(task.id) { continue }
             rows.append(SearchHit(id: "inbox-\(item.id.uuidString)", group: group, title: item.text, detail: "Inbox", target: .inbox(item.id)))
         }
         return capped(rows)

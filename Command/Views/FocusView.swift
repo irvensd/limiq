@@ -141,7 +141,7 @@ struct IntegrationsView: View {
                             }
                         }
                         .accessibilityIdentifier("calendar.\(item.id)")
-                        if isIncluded(item.id) {
+                        if calendar.isIncluded(item.id) {
                             Toggle("Show titles as Busy", isOn: busy(item.id))
                                 .accessibilityIdentifier("busy.\(item.id)")
                         }
@@ -186,19 +186,9 @@ struct IntegrationsView: View {
         }
     }
 
-    private func isIncluded(_ id: String) -> Bool {
-        workspace.calendar.selectedIDs.isEmpty || workspace.calendar.selectedIDs.contains(id)
-    }
-
     private func included(_ id: String) -> Binding<Bool> {
-        Binding(get: { isIncluded(id) }, set: { on in
-            var ids = workspace.calendar.selectedIDs
-            if ids.isEmpty { ids = workspace.calendar.calendars.map(\.id) }
-            if on { if !ids.contains(id) { ids.append(id) } }
-            else { ids.removeAll { $0 == id } }
-            if Set(ids) == Set(workspace.calendar.calendars.map(\.id)) { ids = [] }
-            workspace.calendar.selectedIDs = ids
-        })
+        Binding(get: { workspace.calendar.isIncluded(id) },
+                set: { workspace.calendar.setIncluded(id, $0) })
     }
 
     private func busy(_ id: String) -> Binding<Bool> {

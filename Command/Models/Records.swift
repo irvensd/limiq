@@ -151,6 +151,7 @@ struct StepItem: Codable, Identifiable, Equatable {
     var area: LifeArea?
     var project: Project?
     var goal: Goal?
+    @Relationship(deleteRule: .nullify, inverse: \InboxItem.capturedTask) var sourceCapture: InboxItem?
     var predecessor: UUID?
     var planned: Date?
     var planOrder = 0
@@ -211,6 +212,8 @@ struct StepItem: Codable, Identifiable, Equatable {
     var kindRaw = CaptureKind.idea.rawValue
     var archived = false
     var area: LifeArea?
+    // A dated capture is actionable before the inbox item is filed.
+    var capturedTask: TaskItem?
     var sample = false
     var kind: CaptureKind {
         get { CaptureKind(rawValue: kindRaw) ?? .idea }

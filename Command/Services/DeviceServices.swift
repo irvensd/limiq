@@ -354,6 +354,21 @@ private struct MatchRecord: Codable, Equatable {
 enum IntegrationPrefs {
     private static func key(_ name: String, _ store: String) -> String { "\(name).\(store)" }
 
+    // nil follows all calendars. An explicit empty set hides every calendar.
+    static func calendarSelection(defaults: UserDefaults = .standard, store: String = AppLaunch.storeName) -> Set<String>? {
+        if let ids = defaults.stringArray(forKey: key("calendarSelection", store)) {
+            return Set(ids)
+        }
+        // Earlier versions stored an empty array for "all".
+        guard let legacy = defaults.stringArray(forKey: key("calendarIDs", store)), !legacy.isEmpty else { return nil }
+        return Set(legacy)
+    }
+
+    static func setCalendarSelection(_ ids: Set<String>?, defaults: UserDefaults = .standard, store: String = AppLaunch.storeName) {
+        defaults.set(ids?.sorted(), forKey: key("calendarSelection", store))
+        defaults.removeObject(forKey: key("calendarIDs", store))
+    }
+
     static func busyIDs(defaults: UserDefaults = .standard, store: String = AppLaunch.storeName) -> Set<String> {
         Set(defaults.stringArray(forKey: key("calendarBusy", store)) ?? [])
     }
@@ -433,10 +448,7 @@ enum IntegrationPrefs {
     var enabled = UserDefaults.standard.bool(forKey: "calendarEnabled.\(AppLaunch.storeName)") {
         didSet { UserDefaults.standard.set(enabled, forKey: "calendarEnabled.\(AppLaunch.storeName)") }
     }
-    var selectedIDs: [String] {
-        get { UserDefaults.standard.stringArray(forKey: "calendarIDs.\(AppLaunch.storeName)") ?? [] }
-        set { UserDefaults.standard.set(newValue, forKey: "calendarIDs.\(AppLaunch.storeName)"); refresh() }
-    }
+    private var selectedIDs = IntegrationPrefs.calendarSelection()
 
     init() {
         let scoped = "calendarEnabled.\(AppLaunch.storeName)"
@@ -451,6 +463,20 @@ enum IntegrationPrefs {
         catch { enabled = false }
         refresh()
         if !enabled { denied = true }
+    }
+
+    func isIncluded(_ id: String) -> Bool {
+        selectedIDs?.contains(id) ?? true
+    }
+
+    func setIncluded(_ id: String, _ on: Bool) {
+        let available = Set(calendars.map(\.id))
+        guard available.contains(id), isIncluded(id) != on else { return }
+        var ids = selectedIDs ?? available
+        if on { ids.insert(id) } else { ids.remove(id) }
+        selectedIDs = ids == available ? nil : ids
+        IntegrationPrefs.setCalendarSelection(selectedIDs)
+        refresh()
     }
 
     func setBusy(_ id: String, _ on: Bool) {
@@ -478,7 +504,14 @@ enum IntegrationPrefs {
             DeviceCalendar(id: $0.calendarIdentifier, title: $0.title, colorHex: CalendarBridge.hex($0.cgColor),
                            writable: $0.allowsContentModifications, source: $0.source.title)
         }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        let chosen = selectedIDs.isEmpty ? nil : available.filter { selectedIDs.contains($0.calendarIdentifier) }
+        usingSample = false
+        let chosen = available.filter { isIncluded($0.calendarIdentifier) }
+        // Keep the switches available, but never query EventKit with an empty filter.
+        guard !chosen.isEmpty else {
+            events = []
+            applyPreview()
+            return
+        }
         let weeks = Set([Date.now.week.start, selectedDay.week.start])
         let inputs = weeks.flatMap { start -> [CalendarEventInput] in
             let predicate = store.predicateForEvents(withStart: start, end: start.days(7), calendars: chosen)
@@ -498,7 +531,6 @@ enum IntegrationPrefs {
                 )
             }
         }
-        usingSample = false
         events = CalendarBridge.visible(events: inputs, blocks: blockStamps, busyCalendarIDs: IntegrationPrefs.busyIDs(), exportedIDs: IntegrationPrefs.exportedIDs())
         applyPreview()
     }
@@ -558,14 +590,13 @@ enum IntegrationPrefs {
             DeviceCalendar(id: "preview-home", title: "Home", colorHex: "#33AA55", writable: false, source: "Google")
         ]
         calendars = all
-        let chosen = selectedIDs.isEmpty ? all : all.filter { selectedIDs.contains($0.id) }
         let meeting = Date.now.day.at(10)
         let dinner = Date.now.day.at(19)
         var inputs: [CalendarEventInput] = []
-        if chosen.contains(where: { $0.id == "preview-work" }) {
+        if isIncluded("preview-work") {
             inputs.append(CalendarEventInput(occurrenceID: "preview-meeting", seriesID: "preview-meeting-series", eventID: "preview-meeting-event", calendarID: "preview-work", title: "Preview meeting", start: meeting, end: meeting.addingTimeInterval(3600), allDay: false, canceled: false, writable: true, colorHex: "#3366CC"))
         }
-        if chosen.contains(where: { $0.id == "preview-home" }) {
+        if isIncluded("preview-home") {
             inputs.append(CalendarEventInput(occurrenceID: "preview-dinner", seriesID: "preview-dinner-series", eventID: "preview-dinner-event", calendarID: "preview-home", title: "Home dinner", start: dinner, end: dinner.addingTimeInterval(3600), allDay: false, canceled: false, writable: false, colorHex: "#33AA55"))
         }
         events = CalendarBridge.visible(events: inputs, blocks: blockStamps, busyCalendarIDs: IntegrationPrefs.busyIDs(), exportedIDs: IntegrationPrefs.exportedIDs())

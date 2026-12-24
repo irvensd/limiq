@@ -14,13 +14,13 @@ struct BlockEditor: View {
     @State private var confirmUpdate = false
     @State private var created: ScheduleBlock?
 
-    init(block: ScheduleBlock?, day: Date, suggested: String = "", protected: Bool = false) {
+    init(block: ScheduleBlock?, day: Date, suggested: String = "", protected: Bool = false, slot: TimeWindow? = nil) {
         self.block = block
         let proposed = day.day == Date.now.day ? Date.now.addingTimeInterval(600) : day.at(9)
-        let start = block?.start ?? Calendar.current.dateInterval(of: .minute, for: proposed)!.start
+        let start = block?.start ?? slot?.start ?? Calendar.current.dateInterval(of: .minute, for: proposed)!.start
         _title = State(initialValue: block?.title ?? suggested)
         _start = State(initialValue: start)
-        _end = State(initialValue: block?.end ?? start.addingTimeInterval(3600))
+        _end = State(initialValue: block?.end ?? slot?.end ?? start.addingTimeInterval(3600))
         _area = State(initialValue: block?.area)
         _protected = State(initialValue: block?.protected ?? protected)
     }

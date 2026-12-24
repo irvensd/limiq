@@ -196,7 +196,7 @@ enum Editor: Identifiable {
     case area(LifeArea? = nil)
     case project(Project? = nil, area: LifeArea? = nil, inbox: InboxItem? = nil, status: ProjectStatus = .active)
     case goal(Goal? = nil, area: LifeArea)
-    case block(ScheduleBlock? = nil, day: Date, title: String = "", protected: Bool = false)
+    case block(ScheduleBlock? = nil, day: Date, title: String = "", protected: Bool = false, slot: TimeWindow? = nil)
     case inbox(InboxItem)
     case focus(TaskItem? = nil), settings, dayPlan
     case routine(Routine? = nil, area: LifeArea? = nil)

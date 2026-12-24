@@ -45,6 +45,24 @@ struct CommandApp: App {
                 AppLaunch.onboardingComplete = true
             }
             #if DEBUG
+            if testID != nil, areaCount == 0, let mode = ProcessInfo.processInfo.environment["COMMAND_PLAN"] {
+                AvailabilityStore.save(.legacy(workStart: 9, workEnd: 18, protectStart: 21, protectEnd: 22))
+                if mode == "full" {
+                    let context = store.mainContext
+                    let day = Date.now.day
+                    context.insert(TaskItem("Send revised speaker notes", due: day.at(13, 30)))
+                    context.insert(TaskItem("Approve final slides", due: day.at(17)))
+                    for (name, h, m, length) in [
+                        ("Team check-in", 9, 0, 30), ("Summit rehearsal", 11, 0, 60),
+                        ("Lunch with Maya", 12, 30, 45), ("Quarterly planning review", 14, 0, 90),
+                        ("Leadership debrief", 16, 0, 30), ("Strength training", 17, 0, 60)
+                    ] {
+                        let start = day.at(h, m)
+                        context.insert(ScheduleBlock(name, start: start, end: start.addingTimeInterval(Double(length * 60))))
+                    }
+                    try context.save()
+                }
+            }
             if testID != nil, areaCount == 0, ProcessInfo.processInfo.environment["COMMAND_CAPTURE"] == "populated" {
                 let context = store.mainContext
                 let speaking = try context.fetch(FetchDescriptor<LifeArea>()).first { $0.name == "Public Speaking" }
@@ -160,6 +178,7 @@ struct CommandTabs: View {
     #if DEBUG
     @State private var tab: Int = {
         guard AppLaunch.storeName.hasPrefix("UITest-") else { return 0 }
+        if ProcessInfo.processInfo.environment["COMMAND_PLAN"] != nil { return 3 }
         if ProcessInfo.processInfo.environment["COMMAND_CAPTURE"] != nil { return 2 }
         return ProcessInfo.processInfo.environment["COMMAND_WORKSPACE"] != nil ? 1 : 0
     }()
@@ -171,6 +190,7 @@ struct CommandTabs: View {
     private func dashboardRecords(_ records: Records) -> Records {
         var data = records
         #if DEBUG
+        if AppLaunch.storeName.hasPrefix("UITest-"), ProcessInfo.processInfo.environment["COMMAND_PLAN"] != nil { data.now = data.now.at(9, 41) }
         if AppLaunch.storeName.hasPrefix("UITest-"), ProcessInfo.processInfo.environment["COMMAND_AGENDA"] == "full" {
             data.now = data.now.at(9, 41)
         }
@@ -237,8 +257,8 @@ struct CommandTabs: View {
                 case let .project(project, area, inbox, status):
                     ProjectEditor(project: project, area: area, inbox: inbox, status: status)
                 case let .goal(goal, area): GoalEditor(goal: goal, area: area)
-                case let .block(block, day, title, protected):
-                    BlockEditor(block: block, day: day, suggested: title, protected: protected)
+                case let .block(block, day, title, protected, slot):
+                    BlockEditor(block: block, day: day, suggested: title, protected: protected, slot: slot)
                 case let .inbox(item): InboxOrganizer(item: item)
                 case let .focus(task): FocusView(preferred: task)
                 case .settings: SettingsView()

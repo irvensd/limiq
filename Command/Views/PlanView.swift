@@ -16,7 +16,198 @@ struct PlanView: View {
     private var weekDays: [Date] { (0..<7).map { selected.week.start.days($0) } }
     private var shownDays: [Date] { weekly ? weekDays : [selected.day] }
 
-    var body: some View {
+    @Environment(\.usesVerticalToolbar) private var duo
+    @State private var expanded = false
+
+    private var duoPlan: some View {
+        GeometryReader { proxy in
+            let split = proxy.size.width >= 760 && !textSize.isAccessibilitySize
+            HStack(spacing: 0) {
+                if split {
+                    ScrollView {
+                        VStack(spacing: 14) {
+                            planTitle(true)
+                            monthPicker
+                            Divider()
+                            deadlines(selected)
+                            routinesLink
+                        }.padding(.horizontal, 22).padding(.vertical, 18)
+                    }.frame(width: proxy.size.width * 0.44)
+                    Divider().padding(.vertical, 18)
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if split {
+                            Text(weekly ? weekTitle : selected.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
+                                .font(.title2.weight(.medium))
+                        } else { planTitle(false) }
+                        Picker("Plan view", selection: $mode) {
+                            Text("Day").tag(Mode.day)
+                            Text("Week").tag(Mode.week)
+                            Text("Timeline").tag(Mode.timeline)
+                        }.pickerStyle(.segmented)
+                        if !split {
+                            if picking { monthPicker } else { weekStrip }
+                        }
+                        if weekly {
+                            summary(PlanTotals(days: shownDays, data: data))
+                            ForEach(shownDays, id: \.self) { day in
+                                Button(day.formatted(.dateTime.weekday(.wide).month().day())) {
+                                    workspace.calendar.selectedDay = day
+                                    mode = .day
+                                }.font(CommandDesign.sectionTitle)
+                                dayEvents(day, compact: false, suggest: false)
+                                deadlines(day)
+                                Divider()
+                            }
+                        } else {
+                            dayEvents(selected, compact: !split && mode == .day, suggest: true)
+                            if !split { Divider(); deadlines(selected) }
+                        }
+                        if !split { routinesLink }
+                    }.padding(.horizontal, 22).padding(.vertical, 18)
+                }.id(selected.day)
+            }
+        }
+        .onChange(of: selected) { expanded = false }
+    }
+
+    private func planTitle(_ split: Bool) -> some View {
+        HStack {
+            Text("Plan").font(CommandDesign.pageTitle).accessibilityAddTraits(.isHeader)
+            Spacer()
+            if split {
+                Button("Today") { workspace.calendar.selectedDay = data.now.day; mode = .day }
+            } else {
+                Button { picking.toggle() } label: {
+                    Text(selected.formatted(.dateTime.month(.abbreviated).year()))
+                    Image(systemName: "chevron.down").font(.caption)
+                }
+            }
+        }
+    }
+
+    private var monthPicker: some View {
+        DatePicker("Choose day", selection: Binding(get: { selected }, set: {
+            workspace.calendar.selectedDay = $0.day
+            picking = false
+        }), displayedComponents: .date).datePickerStyle(.graphical)
+    }
+
+    private var routinesLink: some View {
+        Button { showRoutines = true } label: {
+            HStack {
+                Label("Routines", systemImage: "arrow.triangle.2.circlepath")
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption)
+            }.frame(minHeight: 44)
+        }.buttonStyle(.plain)
+    }
+
+    private func deadlines(_ day: Date) -> some View {
+        let tasks = data.deadlines.filter { $0.due?.day == day.day }
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Deadlines").font(CommandDesign.sectionTitle)
+                Spacer()
+                Button("Add deadline", systemImage: "plus") { workspace.editor = .task(date: day.at(17)) }
+                    .labelStyle(.iconOnly).frame(width: 44, height: 44)
+            }
+            if tasks.isEmpty { Text("No tasks due").foregroundStyle(Color.commandSecondary) }
+            ForEach(tasks) { task in
+                TaskRow(task: task, showArea: false).draggable(task.id.uuidString)
+            }
+        }
+    }
+
+    private func dayEvents(_ day: Date, compact: Bool, suggest: Bool) -> some View {
+        let events = data.agenda(day)
+        let load = data.load(on: day)
+        let slots = day.day < data.now.day ? [] : load.windows.compactMap { $0.roundedStart(after: data.now) }
+        let gap = suggest ? slots.first : nil
+        let visible = compact && !expanded ? Array(events.prefix(4)) : events
+        return VStack(alignment: .leading, spacing: 0) {
+            if suggest {
+                Button { capacityDay = day } label: {
+                    PlanStrip(day: day, now: data.now, events: events, load: load)
+                }.buttonStyle(.plain).padding(.vertical, 10)
+                if mode == .timeline {
+                    DayTimeline(day: day, events: events, planned: data.tasks).padding(.vertical)
+                }
+            }
+            if load.conflicts > 0 || load.overloaded {
+                Button { capacityDay = day } label: {
+                    Label(load.conflicts > 0 ? "Commitments overlap" : "Day overloaded", systemImage: "exclamationmark.triangle")
+                        .font(.subheadline).foregroundStyle(.red).frame(minHeight: 44)
+                }
+            }
+            if events.isEmpty {
+                if suggest {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("Make time for a priority").font(.title2.weight(.medium))
+                        Text("Choose a time block to get started.").foregroundStyle(Color.commandSecondary)
+                        Button { workspace.editor = .block(day: day) } label: {
+                            Label("Add time block", systemImage: "plus")
+                        }.buttonStyle(CommandActionStyle()).padding(.vertical, 6)
+                        Divider()
+                        Text("Quick blocks").font(CommandDesign.sectionTitle)
+                        quickBlock("Focus time", 30, day, slots)
+                        quickBlock("Protected time", 60, day, slots)
+                    }.padding(.top, 26)
+                } else { Text("Nothing scheduled").foregroundStyle(.secondary) }
+            } else {
+                let index = gap.map { slot in visible.firstIndex { !$0.allDay && $0.start >= slot.start } ?? visible.count }
+                ForEach(visible) { event in
+                    if let gap, visible.firstIndex(where: { $0.id == event.id }) == index { opening(gap) }
+                    PlanEventCard(event: event, conflict: conflicts(event, events), now: data.now, condensed: true)
+                    Divider().padding(.leading, 91)
+                }
+                if let gap, index == visible.count, visible.count == events.count { opening(gap) }
+                if visible.count < events.count {
+                    Button("Show \(events.count - visible.count) more events") { expanded = true }.frame(minHeight: 44)
+                }
+            }
+        }
+    }
+
+    private func opening(_ gap: TimeWindow) -> some View {
+        let slot = TimeWindow(start: gap.start, end: min(gap.end, gap.start.addingTimeInterval(5400)))
+        return Button { workspace.editor = .block(day: slot.start, title: "Focus time", slot: slot) } label: {
+            AdaptiveHeader {
+                Label { Text(slot.start..<slot.end, format: .interval.hour().minute()) } icon: { Image(systemName: "plus.circle") }
+            } action: { Text("Block \(Metrics.duration(slot.minutes))") }
+            .font(.subheadline.weight(.medium)).padding(.horizontal, 12).frame(minHeight: 46)
+            .foregroundStyle(Color.planTeal).background(Color.planTeal.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+        }.buttonStyle(.plain).padding(.vertical, 5)
+            .dropDestination(for: String.self) { ids, _ in
+                guard let task = data.deadlines.first(where: { $0.id.uuidString == ids.first }) else { return false }
+                propose(task, gap)
+                return true
+            }
+    }
+
+    private func propose(_ task: TaskItem, _ gap: TimeWindow) {
+        let end = gap.start.addingTimeInterval(Double(max(1, task.minutes) * 60))
+        guard end <= gap.end else { workspace.error = "This task needs a longer opening."; return }
+        workspace.editor = .block(day: gap.start, title: task.title, slot: TimeWindow(start: gap.start, end: end))
+    }
+
+    private func quickBlock(_ title: String, _ minutes: Int, _ day: Date, _ slots: [TimeWindow]) -> some View {
+        Button {
+            let start = slots.first { $0.minutes >= minutes }?.start ?? day.at(9)
+            let slot = TimeWindow(start: start, end: start.addingTimeInterval(Double(minutes * 60)))
+            workspace.editor = .block(day: day, title: title, protected: minutes == 60, slot: slot)
+        } label: {
+            HStack {
+                Label(title, systemImage: minutes == 60 ? "moon" : "timer")
+                Spacer()
+                Text(Metrics.duration(minutes)).foregroundStyle(.secondary)
+                Image(systemName: "plus").foregroundStyle(Color.command)
+            }.frame(minHeight: 44)
+        }.buttonStyle(.plain).disabled(!slots.contains { $0.minutes >= minutes })
+    }
+
+    @ViewBuilder private var standard: some View {
         let totals = PlanTotals(days: shownDays, data: data)
         List {
             intro(totals)
@@ -77,9 +268,15 @@ struct PlanView: View {
         .scrollContentBackground(.hidden)
         .background(Color(.systemBackground))
         .commandScreen()
+    }
+
+    var body: some View {
+        Group {
+            if duo { duoPlan } else { standard }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            CommandDate(title: weekly ? weekTitle : selected.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
+            if !duo { CommandDate(title: weekly ? weekTitle : selected.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())) }
             ToolbarItemGroup(placement: .topBarTrailing) { moreMenu; addMenu }
         }
         .navigationDestination(isPresented: $showAvailability) { AvailabilityEditor() }
@@ -309,6 +506,7 @@ private struct PlanEventCard: View {
     let event: Commitment
     var conflict = false
     let now: Date
+    var condensed = false
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var editing = false
 
@@ -330,7 +528,31 @@ private struct PlanEventCard: View {
 
     private var canEdit: Bool { event.writable && !event.busy && !(event.externalID ?? "").isEmpty }
 
-    private var row: some View {
+    @ViewBuilder private var row: some View {
+        if condensed {
+            let stack = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 10))
+            stack {
+                Text(event.allDay ? "All day" : event.start.formatted(date: .omitted, time: .shortened))
+                    .font(.subheadline.monospacedDigit()).foregroundStyle(Color.commandSecondary)
+                    .frame(minWidth: 75, alignment: .leading).fixedSize()
+                HStack {
+                    Capsule().fill(conflict ? Color.red : event.end <= now ? Color.secondary : Color.planTeal)
+                        .frame(width: 3, height: 24)
+                    Text(event.title).font(.body.weight(.medium)).multilineTextAlignment(.leading)
+                        .foregroundStyle(event.end <= now ? Color.commandSecondary : .primary)
+                    Spacer(minLength: 0)
+                    if conflict { Image(systemName: "exclamationmark.triangle").foregroundStyle(.red) }
+                    if event.protected { Image(systemName: "moon") }
+                    if !event.allDay {
+                        Text(Metrics.duration(Int(event.end.timeIntervalSince(event.start)/60)))
+                            .font(.footnote).foregroundStyle(Color.commandSecondary).fixedSize()
+                    }
+                }
+            }.frame(maxWidth: .infinity, minHeight: 54, alignment: .leading).contentShape(Rectangle())
+        } else { regularRow }
+    }
+
+    private var regularRow: some View {
         let live = !event.allDay && event.start <= now && now < event.end
         let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) :
             AnyLayout(HStackLayout(alignment: .top, spacing: 12))
@@ -593,5 +815,66 @@ private struct DayTimeline: View {
             open = open ?? window.kind
         }
         return open
+    }
+}
+
+private extension Color {
+    static let planTeal = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .systemMint : UIColor(red: 0, green: 0.43, blue: 0.40, alpha: 1) })
+}
+
+extension TimeWindow {
+    func roundedStart(after now: Date) -> TimeWindow? {
+        let first = max(start, now)
+        let rounded = Date(timeIntervalSince1970: ceil(first.timeIntervalSince1970 / 900) * 900)
+        guard end.timeIntervalSince(rounded) >= 900 else { return nil }
+        return TimeWindow(start: rounded, end: end)
+    }
+}
+
+private struct PlanStrip: View {
+    let day: Date
+    let now: Date
+    let events: [Commitment]
+    let load: DayLoad
+    var body: some View {
+        let windows = AvailabilityStore.current.resolved(on: day, calendar: .current).windows.filter { $0.kind.opensTime }
+        let timed = events.filter { !$0.allDay }
+        let start = min(windows.map { day.at($0.start / 60) }.min() ?? day.at(9), timed.map(\.start).min() ?? day.days(1).day)
+        let end = max(windows.map { $0.end <= $0.start || $0.end >= 1440 ? day.days(1).day : day.at(($0.end + 59) / 60) }.max() ?? day.at(18), timed.map(\.end).max() ?? day.day)
+        let lower = max(day.day, start)
+        let upper = min(day.days(1).day, end)
+        let span = max(1, upper.timeIntervalSince(lower))
+        let booked = load.scheduled + load.scheduledOutside
+        VStack(spacing: 12) {
+            AdaptiveHeader {
+                Text(events.isEmpty ? "Nothing scheduled" : "\(Metrics.duration(booked)) scheduled")
+            } action: {
+                Text(load.total == 0 ? "No availability" : "\(Metrics.duration(load.total - load.scheduled)) free")
+                    .foregroundStyle(Color.planTeal)
+            }.font(.subheadline.weight(.medium))
+            GeometryReader { geo in
+                let scale = geo.size.width / span
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.secondary.opacity(0.16))
+                    ForEach(timed) { event in
+                        let x = max(0, event.start.timeIntervalSince(lower)) * scale
+                        let right = min(span, event.end.timeIntervalSince(lower)) * scale
+                        Capsule().fill(event.protected ? Color.secondary : Color.planTeal)
+                            .frame(width: max(0, right - x)).offset(x: x)
+                    }
+                    if lower <= now && now < upper {
+                        Rectangle().fill(Color.command).frame(width: 2, height: 18)
+                            .overlay(alignment: .top) { Circle().fill(Color.command).frame(width: 6, height: 6) }
+                            .offset(x: now.timeIntervalSince(lower) * scale - 1)
+                    }
+                }.frame(height: 9)
+            }.frame(height: 9)
+            HStack {
+                ForEach(0..<4, id: \.self) { i in
+                    if i > 0 { Spacer() }
+                    Text(lower.addingTimeInterval(span * Double(i) / 3), style: .time)
+                }
+            }.font(.caption).foregroundStyle(Color.commandSecondary)
+        }
     }
 }

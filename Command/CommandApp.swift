@@ -45,6 +45,44 @@ struct CommandApp: App {
                 AppLaunch.onboardingComplete = true
             }
             #if DEBUG
+            if testID != nil, areaCount == 0, let mode = ProcessInfo.processInfo.environment["COMMAND_REVIEW"] {
+                let context = store.mainContext
+                let areas = try context.fetch(FetchDescriptor<LifeArea>())
+                let start = Date.now.week.start
+                let titles = ["Refine keynote outline", "Confirm room booking", "Send revised speaker notes",
+                              "Approve final slides", "Call the print shop", "Draft invitation", "Update project brief",
+                              "Send agenda", "Prepare handouts", "Review rehearsal notes", "Check venue access",
+                              "Book travel", "Confirm catering", "Share schedule", "Order supplies", "Review feedback",
+                              "Write introduction", "Email the team"]
+                func seed(_ week: Date, counts: [Int], hours: [Int], minutes: Int) {
+                    var index = 5
+                    for (day, count) in counts.enumerated() {
+                        for n in 0..<count {
+                            let featured = day == 3 && count == 5
+                            let task = TaskItem(titles[featured ? n : index % titles.count])
+                            if !featured { index += 1 }
+                            task.completed = week.days(day).at(8, 50 - n * 10)
+                            context.insert(task)
+                        }
+                    }
+                    for (i, name) in ["Public Speaking", "Business", "Health"].enumerated() {
+                        let day = week.days(i + 1)
+                        context.insert(ScheduleBlock(name, start: day.at(9), end: day.at(9 + hours[i]),
+                                                     area: areas.first { $0.name == name }))
+                    }
+                    for i in 1...5 {
+                        let time = week.days(i).at(10)
+                        context.insert(FocusSession(start: time, end: time.addingTimeInterval(Double(minutes * 12))))
+                    }
+                }
+                if mode != "fresh" { seed(start.days(-7), counts: [0,3,2,4,1,3,1], hours: [5,3,2], minutes: 285) }
+                if mode == "active" {
+                    seed(start, counts: [1,3,2,5,4,2,1], hours: [6,4,2], minutes: 380)
+                    context.insert(TaskItem("Send client proposal", due: start.days(5).at(16)))
+                    context.insert(TaskItem("Review budget", due: start.days(6).at(17)))
+                }
+                try context.save()
+            }
             if testID != nil, areaCount == 0, let mode = ProcessInfo.processInfo.environment["COMMAND_PLAN"] {
                 AvailabilityStore.save(.legacy(workStart: 9, workEnd: 18, protectStart: 21, protectEnd: 22))
                 if mode == "full" {
@@ -178,6 +216,7 @@ struct CommandTabs: View {
     #if DEBUG
     @State private var tab: Int = {
         guard AppLaunch.storeName.hasPrefix("UITest-") else { return 0 }
+        if ProcessInfo.processInfo.environment["COMMAND_REVIEW"] != nil { return 4 }
         if ProcessInfo.processInfo.environment["COMMAND_PLAN"] != nil { return 3 }
         if ProcessInfo.processInfo.environment["COMMAND_CAPTURE"] != nil { return 2 }
         return ProcessInfo.processInfo.environment["COMMAND_WORKSPACE"] != nil ? 1 : 0
@@ -190,6 +229,9 @@ struct CommandTabs: View {
     private func dashboardRecords(_ records: Records) -> Records {
         var data = records
         #if DEBUG
+        if AppLaunch.storeName.hasPrefix("UITest-"), ProcessInfo.processInfo.environment["COMMAND_REVIEW"] != nil {
+            data.now = data.now.week.start.days(6).at(9, 41)
+        }
         if AppLaunch.storeName.hasPrefix("UITest-"), ProcessInfo.processInfo.environment["COMMAND_PLAN"] != nil { data.now = data.now.at(9, 41) }
         if AppLaunch.storeName.hasPrefix("UITest-"), ProcessInfo.processInfo.environment["COMMAND_AGENDA"] == "full" {
             data.now = data.now.at(9, 41)

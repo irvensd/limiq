@@ -45,6 +45,20 @@ struct CommandApp: App {
                 AppLaunch.onboardingComplete = true
             }
             #if DEBUG
+            if testID != nil, areaCount == 0, ProcessInfo.processInfo.environment["COMMAND_CAPTURE"] == "populated" {
+                let context = store.mainContext
+                let speaking = try context.fetch(FetchDescriptor<LifeArea>()).first { $0.name == "Public Speaking" }
+                for (title, kind, minutes) in [("Open the keynote with a story", CaptureKind.idea, 2),
+                    ("Call the print shop", .reminder, 18), ("Summit venue details", .note, 60),
+                    ("Send slides to Maya", .task, 180), ("Book room", .task, 240), ("Agenda", .note, 300)] {
+                    let item = InboxItem(title, kind: kind)
+                    item.created = Date().addingTimeInterval(-Double(minutes * 60))
+                    item.archived = minutes >= 240
+                    item.area = speaking
+                    context.insert(item)
+                }
+                try context.save()
+            }
             if testID != nil, let state = ProcessInfo.processInfo.environment["COMMAND_WORKSPACE"] {
                 let ids: [ModuleID] = [.projects, .goals, .routines, .notes]
                 ModuleStore.save(ModuleLayout(items: (ids + [.training]).map {
@@ -144,7 +158,11 @@ struct CommandTabs: View {
     @Query(sort: \EntryMomentRecord.entryID) private var moments: [EntryMomentRecord]
     @Query(sort: \FolderShare.workspaceID) private var shares: [FolderShare]
     #if DEBUG
-    @State private var tab = AppLaunch.storeName.hasPrefix("UITest-") && ProcessInfo.processInfo.environment["COMMAND_WORKSPACE"] != nil ? 1 : 0
+    @State private var tab: Int = {
+        guard AppLaunch.storeName.hasPrefix("UITest-") else { return 0 }
+        if ProcessInfo.processInfo.environment["COMMAND_CAPTURE"] != nil { return 2 }
+        return ProcessInfo.processInfo.environment["COMMAND_WORKSPACE"] != nil ? 1 : 0
+    }()
     #else
     @State private var tab = 0
     #endif

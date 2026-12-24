@@ -233,12 +233,163 @@ struct CaptureView: View {
     }
 
     private var lanes: [CaptureKind] {
-        var kinds: [CaptureKind] = [.task, .note, .workout, .reminder]
+        var kinds: [CaptureKind] = duo ? [.task, .idea, .note, .reminder, .workout] : [.task, .note, .workout, .reminder]
         if sermonCapture { kinds.insert(.sermon, at: 3) }
         return kinds
     }
 
-    var body: some View {
+    @State private var selectedCapture: UUID?
+    @Environment(\.usesVerticalToolbar) private var duo
+
+    private var duoBody: some View {
+        let items = data.inbox.filter { $0.archived == showArchived }
+        let current = items.first { $0.id == selectedCapture } ?? items.first
+        return GeometryReader { proxy in
+            let split = proxy.size.width >= 760 && !size.isAccessibilitySize
+            HStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Capture").font(CommandDesign.pageTitle).accessibilityAddTraits(.isHeader)
+                        composer
+                        if let saved = items.first(where: { $0.id == savedID }) { confirmation(saved) }
+                        HStack {
+                            Text("Inbox").font(CommandDesign.sectionTitle).accessibilityAddTraits(.isHeader)
+                            Spacer()
+                            if !items.isEmpty {
+                                Button(selectItems ? "Cancel" : "Select") {
+                                    if selectItems { clearSelection() } else { selectItems = true }
+                                }.font(.subheadline).frame(minHeight: 44).accessibilityIdentifier("selectInbox")
+                            }
+                        }
+                        Picker("Inbox filter", selection: $showArchived) {
+                            Text("Unsorted (\(data.openInbox.count))").tag(false)
+                            Text("Archived (\(data.inbox.count - data.openInbox.count))").tag(true)
+                        }.pickerStyle(.segmented)
+                        if selectItems {
+                            Button(showArchived ? "Restore selected" : "Archive selected") {
+                                for item in items where selectedIDs.contains(item.id) { item.archived.toggle() }
+                                if workspace.save() { clearSelection() }
+                            }.disabled(selectedIDs.isEmpty)
+                        }
+                        if items.isEmpty {
+                            let layout = split ? AnyLayout(VStackLayout(spacing: 14)) : AnyLayout(HStackLayout(spacing: 14))
+                            layout {
+                                Image(systemName: "tray").font(split ? .largeTitle : .title2).foregroundStyle(.secondary)
+                                VStack(alignment: split ? .center : .leading, spacing: 5) {
+                                    Text(showArchived ? "Archive empty" : "Inbox clear").font(split ? .title2 : .headline)
+                                    Text(showArchived ? "Archived captures appear here." : "New captures will appear here.")
+                                        .font(.subheadline).foregroundStyle(Color.commandSecondary)
+                                }
+                            }.frame(maxWidth: .infinity, alignment: split ? .center : .leading)
+                                .padding(.vertical, split ? 54 : 10)
+                        } else {
+                            LazyVStack(spacing: 2) {
+                                ForEach(items) { item in
+                                    duoRow(item, split: split, selected: current?.id == item.id)
+                                }
+                            }
+                        }
+                        if !split { Divider(); duoStarts(false) }
+                    }.padding(.horizontal, 22).padding(.vertical, 18)
+                }
+                .scrollPosition($position).scrollDismissesKeyboard(.interactively)
+                .frame(width: split ? proxy.size.width * 0.49 : nil)
+                if split {
+                    Divider().padding(.vertical, 18)
+                    ScrollView {
+                        if let current, !selectItems {
+                            InboxOrganizer(item: current, inline: true).id(current.id).padding(26)
+                        } else {
+                            duoStarts(true).padding(26)
+                        }
+                    }.frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .onChange(of: showArchived) { clearSelection(); selectedCapture = nil }
+        .onChange(of: items.map(\.id)) { old, new in
+            if let id = selectedCapture, !new.contains(id) {
+                let index = old.firstIndex(of: id) ?? 0
+                selectedCapture = new.isEmpty ? nil : new[min(index, new.count - 1)]
+            }
+            if new.isEmpty { clearSelection() }
+        }
+    }
+
+    private func duoRow(_ item: InboxItem, split: Bool, selected: Bool) -> some View {
+        let highlighted = split && selected && !selectItems
+        return Button {
+            focused = false
+            if selectItems {
+                if !selectedIDs.insert(item.id).inserted { selectedIDs.remove(item.id) }
+            } else {
+                selectedCapture = item.id
+                if !split { workspace.editor = .inbox(item) }
+            }
+        } label: {
+            HStack(spacing: 13) {
+                Image(systemName: item.kind.symbol).font(.title3).frame(width: 26)
+                    .foregroundStyle(highlighted ? Color.command : Color.commandSecondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.text).font(.body.weight(.medium)).lineLimit(2)
+                    Text("\(item.kind.name) · \(Self.ago(item.created))").font(.subheadline).foregroundStyle(Color.commandSecondary)
+                }
+                Spacer(minLength: 0)
+                if selectItems {
+                    Image(systemName: selectedIDs.contains(item.id) ? "checkmark.circle.fill" : "circle")
+                } else if !split { Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary) }
+            }.padding(.horizontal, 8).frame(minHeight: 68).contentShape(Rectangle())
+                .background(highlighted ? Color.command.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(alignment: .bottom) { if !highlighted { Divider().padding(.leading, 47) } }
+        }.buttonStyle(.plain).multilineTextAlignment(.leading)
+            .accessibilityIdentifier("captureRow \(item.text)")
+            .accessibilityAddTraits(highlighted || selectedIDs.contains(item.id) ? .isSelected : [])
+            .contextMenu {
+                Button(item.archived ? "Restore" : "Archive") { item.archived.toggle(); workspace.save() }
+                Button("Delete", role: .destructive) { workspace.remove(item) }
+            }
+    }
+
+    private func duoStarts(_ wide: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Quick starts").font(wide ? .title2.weight(.medium) : CommandDesign.sectionTitle)
+                Spacer()
+                Button("Edit") { editingStarts = true }.font(.subheadline).frame(minHeight: 44)
+            }
+            ForEach([CaptureKind.task, .reminder, .note, .idea, .workout] + (sermonCapture ? [.sermon] : []), id: \.self) { lane in
+                let template = starts.first { $0.kind == lane }
+                if template?.enabled != false {
+                    Button {
+                        kind = lane
+                        if let template {
+                            if !text.isEmpty && !text.hasSuffix("\n") { text += "\n" }
+                            text += template.draft
+                        }
+                        if lane == .reminder && due == nil { due = Date().days(1).at(9) }
+                        position.scrollTo(edge: .top)
+                        focused = true
+                    } label: {
+                        HStack(spacing: 16) {
+                            Image(systemName: lane.symbol).foregroundStyle(Color.command).frame(width: 26)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(template?.title ?? lane.name).font(.body.weight(.medium))
+                                if wide {
+                                    Text(template?.detail ?? (lane == .task ? "Add something to do" : "Save a thought for later"))
+                                        .font(.subheadline).foregroundStyle(Color.commandSecondary)
+                                }
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
+                        }.frame(minHeight: wide ? 82 : 54).contentShape(Rectangle())
+                    }.buttonStyle(.plain).multilineTextAlignment(.leading)
+                    Divider().padding(.leading, 42)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var standard: some View {
         let inbox = data.openInbox
         let saved = focused ? inbox.first { $0.id == savedID } : nil
         let visibleStarts = starts.filter(\.enabled)
@@ -255,12 +406,18 @@ struct CaptureView: View {
             .padding(.top, 8)
             .padding(.bottom, 12)
         }
+        .scrollPosition($position)
+    }
+
+    var body: some View {
+        Group {
+            if duo { duoBody } else { standard }
+        }
         .background(Color(.systemBackground))
         .commandScreen()
         .scrollDismissesKeyboard(.immediately)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItemGroup(placement: .topBarTrailing) { captureHeader } }
-        .scrollPosition($position)
         .onChange(of: expandedID) { _, id in
             if let id { position.scrollTo(id: id, anchor: .center) }
         }
@@ -340,6 +497,19 @@ struct CaptureView: View {
                 .foregroundStyle(Color.commandSecondary)
             }
             HStack(spacing: 16) {
+                if duo {
+                    Menu {
+                        ForEach(lanes, id: \.self) { lane in
+                            Button(lane.name, systemImage: lane.symbol) { kind = lane }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: kind.symbol)
+                            if !size.isAccessibilitySize { Text(kind.name).font(.subheadline) }
+                            Image(systemName: "chevron.down").font(.caption2)
+                        }.foregroundStyle(Color.command)
+                    }.accessibilityLabel(kind.name)
+                }
                 Button { showDate = true } label: {
                     Image(systemName: due == nil ? "calendar" : "calendar.badge.clock")
                 }
@@ -368,7 +538,7 @@ struct CaptureView: View {
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
-        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(Color(duo ? .secondarySystemBackground : .systemBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.primary.opacity(0.16)))
     }
 
@@ -577,6 +747,7 @@ struct CaptureView: View {
             self.due = nil
             clearSelection()
             showArchived = false
+            if duo { selectedCapture = item.id }
             savedID = item.id
             position.scrollTo(edge: .top)
             workspace.feedback += 1
@@ -725,7 +896,9 @@ struct InboxOrganizer: View {
     @State private var date: Date
     @State private var sermon: Sermon?
 
-    init(item: InboxItem) {
+    let inline: Bool
+    init(item: InboxItem, inline: Bool = false) {
+        self.inline = inline
         self.item = item
         let task = item.capturedTask
         _kind = State(initialValue: item.kind)
@@ -734,7 +907,50 @@ struct InboxOrganizer: View {
         _date = State(initialValue: task?.due ?? Date.now.addingTimeInterval(3600))
     }
 
+    private var detail: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack {
+                Text("Organize").font(.title2.weight(.medium))
+                Spacer()
+                Button(item.archived ? "Restore" : "Archive", systemImage: item.archived ? "tray.and.arrow.up" : "archivebox") {
+                    item.archived.toggle()
+                    workspace.save()
+                }.labelStyle(.iconOnly).frame(width: 44, height: 44)
+            }
+            Text(item.text).font(.title).fixedSize(horizontal: false, vertical: true)
+            Text("Captured \(item.created, style: .relative) ago").font(.subheadline).foregroundStyle(Color.commandSecondary)
+            Divider()
+            LabeledContent("Type") {
+                Picker("Type", selection: $kind) {
+                    ForEach(organizeKinds, id: \.self) { Text($0.name) }
+                }.labelsHidden()
+            }
+            Divider()
+            LabeledContent("Area") {
+                Picker("Area", selection: $area) {
+                    Text("None").tag(nil as LifeArea?)
+                    ForEach(data.activeAreas) { Text($0.name).tag(Optional($0)) }
+                }.labelsHidden()
+            }
+            Divider()
+            Toggle("Schedule", isOn: $scheduled)
+            if scheduled { DatePicker("When", selection: $date).labelsHidden() }
+            Divider()
+            if !item.archived {
+                Button {
+                    workspace.fileTask(item, area: area, due: scheduled ? date : nil, notify: kind == .reminder)
+                } label: { Text("Make task").frame(maxWidth: .infinity) }.buttonStyle(CommandActionStyle())
+                Button("Keep in inbox", action: keep).frame(maxWidth: .infinity)
+            }
+            Button("More options") { workspace.editor = .inbox(item) }.frame(maxWidth: .infinity)
+        }.pickerStyle(.menu)
+    }
+
     var body: some View {
+        if inline { detail } else { form }
+    }
+
+    private var form: some View {
         Form {
             Section { Text(item.text).font(.body) }
             Picker("Type", selection: $kind) {
@@ -768,7 +984,7 @@ struct InboxOrganizer: View {
                     }
                     .disabled(sermon == nil)
                 }
-                Button("Archive") { item.archived = true; keep() }
+                Button(item.archived ? "Restore" : "Archive") { item.archived.toggle(); keep() }
             }
             Section { Button("Delete", role: .destructive) { workspace.remove(item, close: true) } }
         }

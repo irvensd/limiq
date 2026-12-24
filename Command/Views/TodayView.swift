@@ -1,6 +1,17 @@
 import SwiftUI
 
+private extension EnvironmentValues {
+    var usesVerticalToolbar: Bool {
+        #if compiler(>=6.4)
+        if #available(iOS 27.1, *) { return toolbarVerticalEdge != nil }
+        #endif
+        return false
+    }
+}
+
 struct TodayView: View {
+    @Environment(\.usesVerticalToolbar) private var verticalBars
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.records) private var data
     @Environment(Workspace.self) private var workspace
     @Binding var tab: Int
@@ -17,6 +28,54 @@ struct TodayView: View {
 
     var body: some View {
         let brief = Briefing(data)
+        GeometryReader { bounds in
+            let split = verticalBars && bounds.size.width >= 760 && !textSize.isAccessibilitySize
+            HStack(spacing: 0) {
+                dashboard(brief, split: split)
+                    .padding(.trailing, split ? 14 : 0)
+                if split {
+                    Divider().padding(.vertical, 12)
+                    List { agendaRows(split: true) }
+                        .padding(.leading, 24)
+                        .padding(.trailing, 10)
+                        .environment(\.defaultMinListRowHeight, 24)
+                        .listStyle(.plain)
+                        .commandScreen()
+                }
+            }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !verticalBars {
+                CommandDate(title: data.now.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
+            }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button("Search", systemImage: "magnifyingglass") { showSearch = true }
+                    .accessibilityIdentifier("search")
+                Menu {
+                    Button("Add a task", systemImage: "plus") { workspace.editor = .task() }
+                    Button("Plan my day", systemImage: "calendar") { workspace.editor = .dayPlan }
+                    Button("All tasks", systemImage: "checklist") { showLibrary = true }
+                    Button("Daily briefing", systemImage: "list.bullet.rectangle") { showBriefing = true }
+                        .accessibilityIdentifier("dailyBriefing")
+                    Button("Available time", systemImage: "clock") { showCapacity = true }
+                        .accessibilityIdentifier("openTime")
+                    Divider()
+                    Button("Settings", systemImage: "gearshape") { workspace.editor = .settings }
+                        .accessibilityIdentifier("settings")
+                } label: {
+                    Label("More", systemImage: "ellipsis")
+                }.accessibilityIdentifier("todayMore")
+            }
+        }
+        .navigationDestination(isPresented: $showLibrary) { TaskLibrary() }
+        .navigationDestination(isPresented: $showBriefing) { DailyBriefingView() }
+        .navigationDestination(isPresented: $showCapacity) { DayCapacityView() }
+        .navigationDestination(isPresented: $showSearch) { SearchHome(selectTab: { tab = $0 }) }
+        .navigationDestination(item: $route) { RecordPage(target: $0) }
+    }
+
+    private func dashboard(_ brief: Briefing, split: Bool) -> some View {
         let routines = data.routines.filter { Routines.occurs($0, on: data.now) }
         let feed = LifeEngine.items(data, moments: data.entryMoments, shared: data.sharedFolders,
                                     announced: ModuleBridge.cards(data, pinnedOnly: true).map(\.status),
@@ -24,13 +83,20 @@ struct TodayView: View {
         let featured = brief.planned.isEmpty ? brief.next.first(where: { !$0.allDay }) : nil
         let agenda = brief.next.filter { $0.id != featured?.id }
         let empty = brief.planned.isEmpty && brief.next.isEmpty
-        List {
+        let quickStart = verticalBars && brief.total == 0 && data.agenda(data.now).isEmpty &&
+            brief.suggestions.isEmpty && data.running == nil
+        return List {
+            if verticalBars {
+                Text(data.now.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
+                    .font(.subheadline.weight(.medium)).foregroundStyle(Color.command)
+                    .listRowSeparator(.hidden)
+            }
             Text("Today").font(CommandDesign.pageTitle)
                 .accessibilityAddTraits(.isHeader).listRowSeparator(.hidden)
-            hero(brief, event: featured)
+            hero(brief, event: featured, quickStart: quickStart)
                 .listRowInsets(EdgeInsets(top: 4, leading: CommandDesign.gutter, bottom: 4, trailing: CommandDesign.gutter))
                 .listRowSeparator(.visible, edges: .bottom)
-            if empty && brief.suggestions.isEmpty {
+            if !verticalBars && empty && brief.suggestions.isEmpty {
                 heading("Quick start")
                 shortcut("Add a task", "plus", "newTask") { workspace.editor = .task() }
                 shortcut("Schedule time", "calendar", "scheduleTime") { workspace.editor = .block(day: data.now) }
@@ -69,14 +135,18 @@ struct TodayView: View {
                     .listRowSeparator(.hidden)
             }
 
-            if !agenda.isEmpty {
+            if verticalBars {
+                if !split { agendaRows(split: false) }
+                if quickStart {
+                    heading("Shortcuts")
+                    shortcut("Start a focus timer", "timer", "todayFocus") { workspace.editor = .focus() }
+                    shortcut("Capture an idea", "square.and.pencil", "todayCapture") { tab = 2 }
+                }
+            } else if !agenda.isEmpty {
                 HStack {
                     heading("Agenda")
                     Spacer()
-                    Button("See plan") {
-                        workspace.calendar.selectedDay = data.now.day
-                        tab = 3
-                    }.font(.subheadline).foregroundStyle(Color.command).buttonStyle(.plain)
+                    Button("See plan") { openPlan(data.now) }.font(.subheadline).foregroundStyle(Color.command).buttonStyle(.plain)
                 }.listRowSeparator(.hidden)
                 ForEach(agenda) { event in
                     TimelineRow(event: event, compact: true)
@@ -84,7 +154,14 @@ struct TodayView: View {
                 }
             }
             let remaining = brief.planned.dropFirst()
-            if !remaining.isEmpty {
+            if split && brief.total > 0 {
+                DashboardHeader("Priorities", expanded: $priorities) {
+                    Text("\(brief.done.count) of \(brief.total) done").foregroundStyle(Color.commandSecondary)
+                }
+                if priorities {
+                    ForEach(brief.planned + brief.done) { task in TaskRow(task: task, showArea: false) }
+                }
+            } else if !remaining.isEmpty {
                 DashboardHeader("Planned today", expanded: $priorities) { }
                 if priorities {
                     ForEach(remaining.prefix(3)) { task in TaskRow(task: task) }
@@ -111,7 +188,7 @@ struct TodayView: View {
                     }
                 }
             }
-            if !brief.suggestions.isEmpty || !brief.planned.isEmpty {
+            if !brief.suggestions.isEmpty || !brief.planned.isEmpty || (verticalBars && empty && !quickStart) {
                 shortcut("Add a task", "plus", "newTask") { workspace.editor = .task() }
             }
             if brief.suggestions.isEmpty && !data.tasks.isEmpty {
@@ -193,33 +270,77 @@ struct TodayView: View {
         }
         .listStyle(.plain)
         .commandScreen()
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            CommandDate(title: data.now.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button("Search", systemImage: "magnifyingglass") { showSearch = true }
-                    .accessibilityIdentifier("search")
-                Menu {
-                    Button("Add a task", systemImage: "plus") { workspace.editor = .task() }
-                    Button("Plan my day", systemImage: "calendar") { workspace.editor = .dayPlan }
-                    Button("All tasks", systemImage: "checklist") { showLibrary = true }
-                    Button("Daily briefing", systemImage: "list.bullet.rectangle") { showBriefing = true }
-                        .accessibilityIdentifier("dailyBriefing")
-                    Button("Available time", systemImage: "clock") { showCapacity = true }
-                        .accessibilityIdentifier("openTime")
-                    Divider()
-                    Button("Settings", systemImage: "gearshape") { workspace.editor = .settings }
-                        .accessibilityIdentifier("settings")
-                } label: {
-                    Label("More", systemImage: "ellipsis")
-                }.accessibilityIdentifier("todayMore")
-            }
+    }
+
+    private func openPlan(_ day: Date) {
+        workspace.calendar.selectedDay = day.day
+        tab = 3
+    }
+
+    @ViewBuilder private func agendaRows(split: Bool) -> some View {
+        let events = data.agenda(data.now)
+        let inset: CGFloat = split ? 0 : CommandDesign.gutter
+        let previous = events.filter { !$0.allDay && $0.end <= data.now }.max { $0.end < $1.end }
+        let upcoming = events.filter { $0.allDay || $0.end > data.now }
+        HStack {
+            Text("Agenda").font(CommandDesign.sectionTitle).accessibilityAddTraits(.isHeader)
+            Spacer()
+            Button("See plan") { openPlan(data.now) }
+                .font(.subheadline).foregroundStyle(Color.command).buttonStyle(.plain)
+                .frame(minHeight: 44)
+        }.listRowSeparator(.hidden)
+        if split || events.isEmpty {
+            HStack(spacing: 0) {
+                ForEach(0..<7, id: \.self) { offset in
+                    let day = data.now.week.start.days(offset)
+                    let today = day == data.now.day
+                    Button { openPlan(day) } label: {
+                        VStack(spacing: 6) {
+                            Text(day.formatted(.dateTime.weekday(.narrow)))
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(today ? Color.command : Color.commandSecondary)
+                            Text(day.formatted(.dateTime.day()))
+                                .font(.body.weight(.medium))
+                                .frame(width: 34, height: 34)
+                                .foregroundStyle(today ? Color(uiColor: .systemBackground) : .primary)
+                                .background(today ? Color.command : Color.clear, in: Circle())
+                        }
+                        .frame(maxWidth: .infinity).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.pressed)
+                    .accessibilityLabel(day.formatted(date: .complete, time: .omitted))
+                    .accessibilityAddTraits(today ? .isSelected : [])
+                }
+            }.dynamicTypeSize(...DynamicTypeSize.xLarge).padding(.bottom, 8)
         }
-        .navigationDestination(isPresented: $showLibrary) { TaskLibrary() }
-        .navigationDestination(isPresented: $showBriefing) { DailyBriefingView() }
-        .navigationDestination(isPresented: $showCapacity) { DayCapacityView() }
-        .navigationDestination(isPresented: $showSearch) { SearchHome(selectTab: { tab = $0 }) }
-        .navigationDestination(item: $route) { RecordPage(target: $0) }
+        if let previous {
+            TimelineRow(event: previous, agenda: true).foregroundStyle(Color.commandSecondary)
+                .listRowInsets(EdgeInsets(top: 6, leading: inset, bottom: 6, trailing: inset))
+                .listRowSeparator(.hidden)
+        }
+        if events.contains(where: { !$0.allDay }) {
+            HStack(spacing: 8) {
+                Text(data.now, style: .time).font(.footnote.monospacedDigit().weight(.medium))
+                    .frame(minWidth: 76, alignment: .leading).fixedSize()
+                Rectangle().frame(height: 1).overlay(alignment: .leading) { Circle().frame(width: 7, height: 7) }
+            }
+            .foregroundStyle(Color.command)
+            .accessibilityLabel("Current time, \(data.now.formatted(date: .omitted, time: .shortened))")
+            .listRowSeparator(.hidden).listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: inset))
+        }
+        ForEach(upcoming) { event in
+            TimelineRow(event: event, agenda: true).listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 9, leading: inset, bottom: 9, trailing: inset))
+        }
+        if upcoming.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(events.isEmpty ? "No events today" : "No more events today").font(CommandDesign.sectionTitle)
+                Text("Pick a time for a focus block.").foregroundStyle(Color.commandSecondary)
+                Button { workspace.editor = .block(day: data.now) } label: {
+                    Label("Schedule time", systemImage: "calendar.badge.plus").frame(minHeight: 44)
+                }.buttonStyle(.plain).foregroundStyle(Color.command).accessibilityIdentifier("scheduleTime")
+            }.padding(.top, 16).listRowSeparator(.hidden)
+        }
     }
 
     private func heading(_ title: String) -> some View {
@@ -243,15 +364,20 @@ struct TodayView: View {
         return load.overloaded ? "Overloaded" : "Commitments overlap"
     }
 
-    private func hero(_ brief: Briefing, event: Commitment?) -> some View {
+    private func hero(_ brief: Briefing, event: Commitment?, quickStart: Bool) -> some View {
         let task = brief.planned.first
         let hasNext = task != nil || event != nil
         return VStack(alignment: .leading, spacing: 7) {
-            if hasNext {
+            if quickStart {
+                Text("Quick start").font(.subheadline.weight(.medium)).foregroundStyle(Color.command)
+            } else if hasNext {
                 Text(event.map { $0.start <= data.now } == true ? "Now" : "Up next")
                     .font(.subheadline.weight(.medium)).foregroundStyle(Color.command)
             }
-            if let task {
+            if quickStart {
+                Text("Plan your day").font(.title)
+                Text("Choose what to focus on first.").foregroundStyle(Color.commandSecondary)
+            } else if let task {
                 Button { workspace.editor = .task(task) } label: {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(task.title).font(.title)
@@ -268,7 +394,11 @@ struct TodayView: View {
                     .foregroundStyle(Color.commandSecondary)
             }
             HStack {
-                if hasNext || data.running != nil {
+                if quickStart {
+                    Button { workspace.editor = .task() } label: {
+                        Label("Add a task", systemImage: "plus")
+                    }.accessibilityIdentifier("newTask")
+                } else if hasNext || data.running != nil {
                     Button {
                         if data.running == nil {
                             let timer = FocusViewModel()
@@ -294,7 +424,7 @@ struct TodayView: View {
             }.buttonStyle(CommandActionStyle()).padding(.top, 12)
         }
         .buttonStyle(.plain)
-        .padding(.top, hasNext ? 12 : 36).padding(.bottom, 20)
+        .padding(.top, hasNext || quickStart ? 12 : 36).padding(.bottom, 20)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 

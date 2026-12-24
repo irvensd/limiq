@@ -441,6 +441,7 @@ struct TimelineRow: View {
     @Environment(Workspace.self) private var workspace
     let event: Commitment
     var compact = false
+    var agenda = false
     var featured = false
     var conflict = false
     @State private var editing = false
@@ -465,6 +466,25 @@ struct TimelineRow: View {
                 Text(event.title).font(.title)
                 Text(event.start..<event.end, format: .interval.hour().minute()).foregroundStyle(Color.commandSecondary)
             }.multilineTextAlignment(.leading).foregroundStyle(.primary)
+        } else if agenda {
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) :
+                AnyLayout(HStackLayout(alignment: .top, spacing: 10))
+            layout {
+                Text(event.allDay ? "All day" : event.start.formatted(date: .omitted, time: .shortened))
+                    .font(.subheadline.monospacedDigit()).foregroundStyle(Color.commandSecondary)
+                    .frame(minWidth: 76, alignment: .leading).fixedSize()
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(event.title).font(.body.weight(.medium))
+                    if !event.allDay {
+                        Text(Metrics.duration(Int(event.end.timeIntervalSince(event.start) / 60)))
+                            .font(.subheadline).foregroundStyle(Color.commandSecondary)
+                    }
+                }
+                .padding(.leading, 14)
+                .overlay(alignment: .leading) { Capsule().fill(.tertiary).frame(width: 3) }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .multilineTextAlignment(.leading).contentShape(Rectangle())
         } else if compact {
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 12))
             layout {

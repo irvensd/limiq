@@ -45,6 +45,28 @@ struct CommandApp: App {
                 AppLaunch.onboardingComplete = true
             }
             #if DEBUG
+            if testID != nil, areaCount == 0, ProcessInfo.processInfo.environment["COMMAND_AGENDA"] == "full" {
+                let context = store.mainContext
+                let area = try context.fetch(FetchDescriptor<LifeArea>()).first { $0.name == "Public Speaking" }
+                let day = Date.now.day
+                for (index, title) in ["Refine keynote outline", "Send revised speaker notes", "Confirm room booking"].enumerated() {
+                    let task = TaskItem(title, area: area)
+                    task.planned = [day.at(9, 45), day.at(13, 30), day.at(8, 45)][index]
+                    task.planOrder = index
+                    task.minutes = index == 0 ? 45 : 15
+                    if index == 2 { task.completed = day.at(9) }
+                    context.insert(task)
+                }
+                for (title, hour, minute, length) in [
+                    ("Team check-in", 9, 0, 30), ("Summit rehearsal", 11, 0, 60),
+                    ("Lunch with Maya", 12, 30, 45), ("Quarterly planning review", 14, 0, 90),
+                    ("Leadership team debrief", 16, 0, 30), ("Strength training", 17, 30, 60)
+                ] {
+                    let start = day.at(hour, minute)
+                    context.insert(ScheduleBlock(title, start: start, end: start.addingTimeInterval(Double(length * 60))))
+                }
+                try context.save()
+            }
             if testID != nil, ProcessInfo.processInfo.environment["COMMAND_VISUAL"] == "1" {
                 try FirstRun.loadExamples(store.mainContext, now: Date().at(8))
             }
@@ -107,6 +129,9 @@ struct CommandTabs: View {
     private func dashboardRecords(_ records: Records) -> Records {
         var data = records
         #if DEBUG
+        if AppLaunch.storeName.hasPrefix("UITest-"), ProcessInfo.processInfo.environment["COMMAND_AGENDA"] == "full" {
+            data.now = data.now.at(9, 41)
+        }
         if AppLaunch.storeName.hasPrefix("UITest-"), ProcessInfo.processInfo.environment["COMMAND_AGENDA"] == "1" {
             data.now = data.now.at(8)
             let morning = data.now

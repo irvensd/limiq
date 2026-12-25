@@ -179,7 +179,7 @@ struct CommandApp: App {
                     .modelContainer(container)
                     .tint(.command)
             } else {
-                ContentUnavailableView("Couldn’t open Command", systemImage: "externaldrive.badge.exclamationmark",
+                ContentUnavailableView("Couldn’t open Limiquo", systemImage: "externaldrive.badge.exclamationmark",
                                        description: Text(failure ?? "Try reopening the app."))
             }
         }

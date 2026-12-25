@@ -863,7 +863,7 @@ import XCTest
         let status = app.staticTexts["healthStatus"]
         XCTAssertTrue(status.waitForExistence(timeout: 5))
         XCTAssertFalse(status.label.localizedLowercase.contains("granted"))
-        let note = app.staticTexts["Command updates Apple Health when you open the app."]
+        let note = app.staticTexts["Limiquo refreshes data from Apple Health when you open the app."]
         if !note.exists { app.swipeUp() }
         XCTAssertTrue(note.waitForExistence(timeout: 3))
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "SDK")).firstMatch.exists)

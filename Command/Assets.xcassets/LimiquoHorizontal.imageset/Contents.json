@@ -1,0 +1,22 @@
+{
+  "images": [
+    {
+      "filename": "Limiquo-Horizontal-Light.png",
+      "idiom": "universal"
+    },
+    {
+      "filename": "Limiquo-Horizontal-Dark.png",
+      "idiom": "universal",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ]
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

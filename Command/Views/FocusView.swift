@@ -151,7 +151,7 @@ struct IntegrationsView: View {
         } header: {
             if showsHealth { Text("Apple Calendar") }
         } footer: {
-            Text("Command reads every calendar on this iPhone, including iCloud, Google, and Exchange. It asks before it adds or changes an event. Busy calendars keep their time and hide the title.")
+            Text("Limiquo can show calendars on this iPhone, including iCloud, Google, and Exchange. It asks before it adds or changes an event. Busy calendars keep their time and hide the title.")
         }
     }
 
@@ -250,7 +250,7 @@ struct SettingsView: View {
                 NavigationLink("Integrations") { IntegrationsView() }
                     .accessibilityIdentifier("integrations")
             } footer: {
-                Text("Calendar and Apple Health stay on this iPhone. Command asks before it changes a calendar.")
+                Text("Calendar and Apple Health stay on this iPhone. Limiquo asks before it changes a calendar.")
             }
             Section("Notifications") {
                 switch workspace.reminders.status {
@@ -289,8 +289,11 @@ struct SettingsView: View {
                 Text("Import adds a copy after you confirm. It does not delete what is already here.")
             }
             Section("About") {
-                LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.3")
-                Text("Command stores everything on this iPhone and works offline.")
+                Image("LimiquoHorizontal").resizable().scaledToFit()
+                    .frame(maxWidth: 154).padding(.vertical, 8)
+                    .accessibilityLabel("Limiquo")
+                LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")
+                Text("Limiquo stores your workspace on this iPhone and works offline.")
                     .foregroundStyle(.secondary)
             }
         }
@@ -324,7 +327,7 @@ struct SettingsView: View {
     private func export() {
         do {
             let file = try workspace.exportData(data)
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("Command.json")
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("Limiquo.json")
             try file.write(to: url, options: .atomic)
             exportFile = ExportFile(url: url)
         } catch {
@@ -444,30 +447,74 @@ struct OnboardingView: View {
     @State private var restWeekends = true
     @AppStorage("displayName") private var displayName = ""
 
+    @State private var welcoming = true
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
         NavigationStack {
-            Form {
-                switch step {
-                case 0: areasStep
-                case 1: roleStep
-                case 2: availabilityStep
-                default: permissionStep
+            Group {
+                if welcoming {
+                    welcome
+                } else {
+                    Form {
+                        switch step {
+                        case 0: areasStep
+                        case 1: roleStep
+                        case 2: availabilityStep
+                        default: permissionStep
+                        }
+                    }
+                    .navigationTitle(titles[step])
                 }
             }
-            .navigationTitle(titles[step])
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Skip") { finish(names: FirstRun.defaults.map(\.0), examples: false) }
                         .accessibilityIdentifier("onboardingSkip")
                 }
-                if step < 3 {
+                if !welcoming && step < 3 {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Next") { step += 1 }.accessibilityIdentifier("onboardingNext")
                     }
                 }
             }
         }
+    }
+
+    private var welcome: some View {
+        GeometryReader { bounds in
+            ScrollView {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 24)
+                    Image("LimiquoStacked").resizable().scaledToFit()
+                        .frame(width: min(204, bounds.size.width * 0.47))
+                        .accessibilityLabel("Limiquo")
+                    Text("Less noise.\nMore done.")
+                        .font(.largeTitle.weight(.regular))
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 38)
+                    Spacer(minLength: 48)
+                    Button {
+                        welcoming = false
+                    } label: {
+                        Text("Get started").font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 54)
+                            .foregroundStyle(scheme == .dark ? Color.black : Color.white)
+                            .background(Color.command, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("onboardingStart")
+                    .frame(maxWidth: 410)
+                    .padding(.bottom, 24)
+                }
+                .padding(.horizontal, 26)
+                .frame(maxWidth: .infinity, minHeight: bounds.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .background((scheme == .dark ? Color(white: 0.045) :
+            Color(red: 0.985, green: 0.974, blue: 0.956)).ignoresSafeArea())
     }
 
     private var titles: [String] { ["Your areas", "What matters", "Your time", "Permissions"] }
@@ -537,7 +584,7 @@ struct OnboardingView: View {
             Button("Start with demonstration data") { finish(names: names.filter { selected.contains($0) }, examples: true) }
                 .accessibilityIdentifier("onboardingExamples")
         } header: { Text("Step 4 of 4") } footer: {
-            Text("Calendar and notifications are optional. Command works without them. It asks before changing a calendar.")
+            Text("Calendar and notifications are optional. Limiquo works without them. It asks before changing a calendar.")
         }
     }
 

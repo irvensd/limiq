@@ -1880,7 +1880,7 @@ private struct SermonDeliveryEditor: View {
         } header: {
             Text("Delivery")
         } footer: {
-            Text("The recording stays a name or a link on this phone. Command does not upload it.")
+            Text("The recording stays a name or a link on this phone. Limiquo does not upload it.")
         }
     }
 }

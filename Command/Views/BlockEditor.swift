@@ -54,14 +54,14 @@ struct BlockEditor: View {
                     Button("Update the calendar event") { confirmUpdate = true }
                         .accessibilityIdentifier("updateCalendar")
                 } footer: {
-                    Text("Command changes a calendar only after you confirm.")
+                    Text("Limiquo changes a calendar only after you confirm.")
                 }
             } else if workspace.calendar.enabled, !workspace.calendar.denied, !workspace.calendar.usingSample, workspace.calendar.calendars.contains(where: \.writable) {
                 Section {
                     Button("Add to calendar") { confirmAdd = true }
                         .accessibilityIdentifier("addToCalendar")
                 } footer: {
-                    Text("Command changes a calendar only after you confirm.")
+                    Text("Limiquo changes a calendar only after you confirm.")
                 }
             }
             if let block {

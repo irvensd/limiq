@@ -1,4 +1,4 @@
-# Command modules
+# Limiqo modules
 
 Workspace is the second tab. It lists modules. It does not replace tasks, projects, goals, routines, or the scheduling services underneath them.
 
@@ -67,7 +67,7 @@ Sermon Studio is not a workspace module and Capture does not offer a sermon idea
 - **Outline section.** Sermon id, order, heading, and body.
 - **Research note.** Sermon id and text. This is not an inbox item.
 - **Manuscript.** Sermon id and text.
-- **Delivery.** Sermon id, date, place, an optional `ScheduleBlock` id, and a local recording path or link string. Command does not upload the recording.
+- **Delivery.** Sermon id, date, place, an optional `ScheduleBlock` id, and a local recording path or link string. Limiqo does not upload the recording.
 
 Preparation tasks are normal `TaskItem` records whose notes or a stored task id list on the sermon points at them. Completing a task uses the existing completion path. A delivered sermon can leave a block on Plan. Review can count sermons delivered in the week without adding them to the task-completion ring. Capture can later file an inbox item into a sermon the way it already files a task or a project, once, so the inbox row is removed.
 
@@ -89,10 +89,10 @@ Search is a field on Today and on Workspace. `LifeSearch` groups hits for tasks,
 
 Settings → Integrations is the screen for Apple Calendar and Apple Health. Plan’s Apple Calendar menu opens calendar choice, colors, and Busy, and leaves Apple Health in Settings. Nothing else is offered on either screen.
 
-Calendar discovery uses the calendars EventKit already has. iCloud, Google, and Exchange appear when the phone already has them. Command does not add a Google sign-in. The default is read-only. Adding or editing an event requires a confirmation, and the calendar must allow changes. A busy calendar keeps the event time for conflicts and shows the title as Busy. Recurring events stay expanded by the system. All-day events do not count as overlaps. The app refreshes when it becomes active, when the selected day changes, and when EventKit posts a store change. A block exported to a calendar, or a block with the same title and start, is not shown again as a calendar event.
+Calendar discovery uses the calendars EventKit already has. iCloud, Google, and Exchange appear when the phone already has them. Limiqo does not add a Google sign-in. The default is read-only. Adding or editing an event requires a confirmation, and the calendar must allow changes. A busy calendar keeps the event time for conflicts and shows the title as Busy. Recurring events stay expanded by the system. All-day events do not count as overlaps. The app refreshes when it becomes active, when the selected day changes, and when EventKit posts a store change. A block exported to a calendar, or a block with the same title and start, is not shown again as a calendar event.
 
-Apple Health uses HealthKit queries for the day’s cumulative steps, walking and running distance, active energy, and exercise minutes. Sleep samples that count as asleep are merged so overlapping stages are not added twice. Heart rate for the day is an average. Resting heart rate, heart rate variability, and weight are the latest sample in the past week, or blank when there is none. Workouts keep the HealthKit identifier, the activity name, the source, and the duration. A second copy of the same workout is dropped. Missing data is left blank. A real zero from a statistics query can be shown. HealthKit does not tell the app whether a read was allowed, so the screen says that Command asked, not that access was granted.
+Apple Health uses HealthKit queries for the day’s cumulative steps, walking and running distance, active energy, and exercise minutes. Sleep samples that count as asleep are merged so overlapping stages are not added twice. Heart rate for the day is an average. Resting heart rate, heart rate variability, and weight are the latest sample in the past week, or blank when there is none. Workouts keep the HealthKit identifier, the activity name, the source, and the duration. A second copy of the same workout is dropped. Missing data is left blank. A real zero from a statistics query can be shown. HealthKit does not tell the app whether a read was allowed, so the screen says that Limiqo asked, not that access was granted.
 
-This iOS SDK does not include `HKHealthStore.enableBackgroundDelivery` for iPhone. Command refreshes on the foreground and registers observer queries for steps, sleep, and workouts while the app is running. Reading real samples needs a signed iPhone and the HealthKit entitlement. The simulator reports that Apple Health is unavailable.
+This iOS SDK does not include `HKHealthStore.enableBackgroundDelivery` for iPhone. Limiqo refreshes on the foreground and registers observer queries for steps, sleep, and workouts while the app is running. Reading real samples needs a signed iPhone and the HealthKit entitlement. The simulator reports that Apple Health is unavailable.
 
 Training lists imported workouts under Apple Health when any exist. A unique or ambiguous match to a planned program asks before it is stored. The stored choice is a program id. Logged sets stay on the session you entered. Review lists planned workouts, logged workouts, measured focus, and Apple Health workouts as separate lines, and only when there is something to count. The task ring does not include them.

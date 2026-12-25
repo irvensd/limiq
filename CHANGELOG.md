@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0 — Limiqo branding
+
+- Updated the app name, welcome screen, Settings, permission text and accessibility labels to match limiqo.com.
+- Exports use `Limiqo.json`. The backup format, bundle identifier and existing local store are unchanged.
+
 ## 2.0 — Today preview
 
 - Today shows the next planned task once, with its estimate, area, and actions for focus and completion. Start focus uses the estimate within the timer’s 5–180 minute range.

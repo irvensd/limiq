@@ -1,4 +1,4 @@
-# Command
+# Limiqo
 
 Offline personal planner for iOS 18+. Open `Command.xcodeproj`, choose the shared Command scheme and an iPhone simulator, and run. No account, external service, or package installation is required. Select a development team for a physical device.
 
@@ -54,10 +54,10 @@ The Projects tab is now Workspace. A new workspace shows Projects, Training, Goa
 
 Calendar and Apple Health read what is already on the phone. No account, paid API, or hosted backend was added. People and Money are still not screens.
 
-- Apple Calendar stays read-only until you confirm an add or an edit. Command sees the calendars EventKit already has, including iCloud, Google, and Exchange. It does not sign in to Google itself. You can hide a calendar, show its events as Busy, and refresh when the app opens or the calendar store changes. A block and an exported event are not shown twice.
-- Apple Health can show steps, walking and running distance, active energy, exercise minutes, sleep, heart rate, resting heart rate, heart rate variability, weight, and workouts. A missing reading stays blank. Command cannot tell whether Apple allowed the read. Imported workouts stay separate from sets you log. Matching one to a program records that choice only.
+- Apple Calendar stays read-only until you confirm an add or an edit. Limiqo sees the calendars EventKit already has, including iCloud, Google, and Exchange. It does not sign in to Google itself. You can hide a calendar, show its events as Busy, and refresh when the app opens or the calendar store changes. A block and an exported event are not shown twice.
+- Apple Health can show steps, walking and running distance, active energy, exercise minutes, sleep, heart rate, resting heart rate, heart rate variability, weight, and workouts. A missing reading stays blank. Limiqo cannot tell whether Apple allowed the read. Imported workouts stay separate from sets you log. Matching one to a program records that choice only.
 - Plan’s Apple Calendar menu chooses which calendars to show, their colors, and Busy. Connect Apple Health stays in Settings → Integrations. Health readings and calendar privacy choices are left out of backup files.
-- A signed iPhone is required for real Health samples. The simulator reports Apple Health as unavailable. This iOS SDK does not offer HealthKit background delivery on iPhone. Command refreshes when you open it and watches for new samples while it is running.
+- A signed iPhone is required for real Health samples. The simulator reports Apple Health as unavailable. This iOS SDK does not offer HealthKit background delivery on iPhone. Limiqo refreshes when you open it and watches for new samples while it is running.
 - Version 1.8.
 
 ## V1.6 personal beta
@@ -80,11 +80,11 @@ The five tabs and the local store are unchanged. This release tightens the scree
 - Plan shows available, open, scheduled, and unscheduled time as four readings. An overloaded day opens the calculation and the availability editor. Deadlines change only when a deadline is edited.
 - Review restores the weekly completion ring, charts all seven days in tasks, and colors time by area. A task due earlier in the week appears as overdue and is not listed again as still due. The longer breakdown is a More detail screen.
 
-## Using Command
+## Using Limiqo
 
 - Tap the Focus ring on Today to start a session. Tap the ellipsis to change your daily target, manage access or remove sample data.
 - Use View all for the complete task library, including unscheduled tasks. Swipe right on a task to complete or reopen it. Repeating tasks create the next occurrence when completed.
 - Projects is the working list. Life areas, including archive and reorder, are in Today → Settings. Open a project to add a task or change its status.
 - Capture saves to the inbox first. Use the item menu to turn an entry into a task, reminder or parked project.
-- Plan shows time blocks and task deadlines separately. Optional Calendar access reads events already on the phone. Command adds or edits an event only after you confirm. It schedules the nearest 64 local alerts, including any running focus timer, and refreshes the queue as work changes. Apple Health, when you connect it on a signed iPhone, shows workouts on Today, Training, and Review without inventing sets.
+- Plan shows time blocks and task deadlines separately. Optional Calendar access reads events already on the phone. Limiqo adds or edits an event only after you confirm. It schedules the nearest 64 local alerts, including any running focus timer, and refreshes the queue as work changes. Apple Health, when you connect it on a signed iPhone, shows workouts on Today, Training, and Review without inventing sets.
 - Review reports completions, deadlines still open, and focus for the selected week. Goals show their current measured values.

@@ -1,13 +1,13 @@
 {
   "images": [
     {
-      "filename": "Limiquo-Default.png",
+      "filename": "Limiqo-Default.png",
       "idiom": "universal",
       "platform": "ios",
       "size": "1024x1024"
     },
     {
-      "filename": "Limiquo-Dark.png",
+      "filename": "Limiqo-Dark.png",
       "idiom": "universal",
       "platform": "ios",
       "size": "1024x1024",

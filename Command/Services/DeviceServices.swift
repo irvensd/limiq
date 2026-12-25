@@ -44,7 +44,7 @@ enum CalendarWriteError: LocalizedError {
         case .unavailable: "Calendar is not connected."
         case .readOnly: "That calendar cannot be changed."
         case .missing: "That event is no longer on the calendar."
-        case .unconfirmed: "Limiquo changes a calendar only after you confirm."
+        case .unconfirmed: "Limiqo changes a calendar only after you confirm."
         }
     }
 }
@@ -205,13 +205,13 @@ enum HealthAccess: Equatable {
 
     /// HealthKit background delivery is not exposed to iPhone apps in this SDK. The phone copy does not mention that.
     static let backgroundDeliveryAvailable = false
-    static let backgroundNote = "Limiquo refreshes data from Apple Health when you open the app."
+    static let backgroundNote = "Limiqo refreshes data from Apple Health when you open the app."
 
     var detail: String {
         switch self {
         case .unsupported: "Apple Health is not available on this device."
-        case .notAsked: "Limiquo has not asked for Apple Health."
-        case .asked: "Limiquo asked for Apple Health. Apple does not tell the app whether reading was allowed."
+        case .notAsked: "Limiqo has not asked for Apple Health."
+        case .asked: "Limiqo asked for Apple Health. Apple does not tell the app whether reading was allowed."
         }
     }
 }

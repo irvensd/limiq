@@ -151,7 +151,7 @@ struct IntegrationsView: View {
         } header: {
             if showsHealth { Text("Apple Calendar") }
         } footer: {
-            Text("Limiquo can show calendars on this iPhone, including iCloud, Google, and Exchange. It asks before it adds or changes an event. Busy calendars keep their time and hide the title.")
+            Text("Limiqo can show calendars on this iPhone, including iCloud, Google, and Exchange. It asks before it adds or changes an event. Busy calendars keep their time and hide the title.")
         }
     }
 
@@ -250,7 +250,7 @@ struct SettingsView: View {
                 NavigationLink("Integrations") { IntegrationsView() }
                     .accessibilityIdentifier("integrations")
             } footer: {
-                Text("Calendar and Apple Health stay on this iPhone. Limiquo asks before it changes a calendar.")
+                Text("Calendar and Apple Health stay on this iPhone. Limiqo asks before it changes a calendar.")
             }
             Section("Notifications") {
                 switch workspace.reminders.status {
@@ -289,11 +289,11 @@ struct SettingsView: View {
                 Text("Import adds a copy after you confirm. It does not delete what is already here.")
             }
             Section("About") {
-                Image("LimiquoHorizontal").resizable().scaledToFit()
+                Image("LimiqoHorizontal").resizable().scaledToFit()
                     .frame(maxWidth: 154).padding(.vertical, 8)
-                    .accessibilityLabel("Limiquo")
+                    .accessibilityLabel("Limiqo")
                 LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")
-                Text("Limiquo stores your workspace on this iPhone and works offline.")
+                Text("Limiqo stores your workspace on this iPhone and works offline.")
                     .foregroundStyle(.secondary)
             }
         }
@@ -327,7 +327,7 @@ struct SettingsView: View {
     private func export() {
         do {
             let file = try workspace.exportData(data)
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("Limiquo.json")
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("Limiqo.json")
             try file.write(to: url, options: .atomic)
             exportFile = ExportFile(url: url)
         } catch {
@@ -487,9 +487,9 @@ struct OnboardingView: View {
             ScrollView {
                 VStack(spacing: 0) {
                     Spacer(minLength: 24)
-                    Image("LimiquoStacked").resizable().scaledToFit()
+                    Image("LimiqoStacked").resizable().scaledToFit()
                         .frame(width: min(204, bounds.size.width * 0.47))
-                        .accessibilityLabel("Limiquo")
+                        .accessibilityLabel("Limiqo")
                     Text("Less noise.\nMore done.")
                         .font(.largeTitle.weight(.regular))
                         .multilineTextAlignment(.center)
@@ -584,7 +584,7 @@ struct OnboardingView: View {
             Button("Start with demonstration data") { finish(names: names.filter { selected.contains($0) }, examples: true) }
                 .accessibilityIdentifier("onboardingExamples")
         } header: { Text("Step 4 of 4") } footer: {
-            Text("Calendar and notifications are optional. Limiquo works without them. It asks before changing a calendar.")
+            Text("Calendar and notifications are optional. Limiqo works without them. It asks before changing a calendar.")
         }
     }
 

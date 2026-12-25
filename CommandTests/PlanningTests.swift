@@ -1147,7 +1147,7 @@ final class PlanningTests: XCTestCase {
             XCTAssertFalse(access.detail.localizedLowercase.contains("granted"))
         }
         XCTAssertFalse(HealthAccess.backgroundDeliveryAvailable)
-        XCTAssertEqual(HealthAccess.backgroundNote, "Limiquo refreshes data from Apple Health when you open the app.")
+        XCTAssertEqual(HealthAccess.backgroundNote, "Limiqo refreshes data from Apple Health when you open the app.")
         XCTAssertFalse(HealthAccess.backgroundNote.localizedLowercase.contains("sdk"))
         XCTAssertNil(HealthReading().todayLine)
         XCTAssertNil(HealthReading(heartRate: 72, workouts: [ImportedWorkout(id: "hk", title: "Running", source: "Watch", start: now, end: now.addingTimeInterval(600))]).todayLine)

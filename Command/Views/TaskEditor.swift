@@ -206,6 +206,8 @@ private struct QuickStartEditor: View {
 
 struct CaptureView: View {
     @AppStorage("quickStarts.\(AppLaunch.storeName)") private var templateData = Data()
+    @AppStorage("starter.capture.\(AppLaunch.storeName)") private var dismissedStarter = false
+    @AppStorage(FirstStep.key) private var firstSteps = -1
     @State private var editingStarts = false
     @State private var expandedID: UUID?
     @State private var showArchived = false
@@ -232,8 +234,12 @@ struct CaptureView: View {
         ModuleStore.load().items.contains { $0.id == .sermon && $0.enabled }
     }
 
+    private var showsStarter: Bool {
+        firstSteps >= 0 && !dismissedStarter && data.inbox.isEmpty && templateData.isEmpty && !data.activeAreas.isEmpty
+    }
+
     private var lanes: [CaptureKind] {
-        var kinds: [CaptureKind] = duo ? [.task, .idea, .note, .reminder, .workout] : [.task, .note, .workout, .reminder]
+        var kinds: [CaptureKind] = showsStarter ? [.idea, .task, .note, .reminder, .workout] : duo ? [.task, .idea, .note, .reminder, .workout] : [.task, .note, .workout, .reminder]
         if sermonCapture { kinds.insert(.sermon, at: 3) }
         return kinds
     }
@@ -411,7 +417,40 @@ struct CaptureView: View {
 
     var body: some View {
         Group {
-            if duo { duoBody } else { standard }
+            if showsStarter {
+                StarterPage(title: "Capture", heading: "Quick starts", hint: "Tap a prompt to start a draft.",
+                            dismissed: $dismissedStarter) {
+                    Label("Inbox clear", systemImage: "tray").foregroundStyle(Color.command)
+                    Text("What’s on your mind?").font(.title2.bold())
+                    composer
+                    if !duo {
+                        ScrollView(.horizontal) {
+                            HStack {
+                                ForEach(lanes, id: \.self) { lane in
+                                    Button { kind = lane } label: {
+                                        Label(lane.name, systemImage: lane.symbol).font(.subheadline).fixedSize()
+                                    }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+                                        .tint(kind == lane ? Color.command : .secondary)
+                                }
+                            }
+                        }.scrollIndicators(.hidden)
+                    }
+                    Text("Save it now. Choose a project later.").font(.subheadline).foregroundStyle(Color.commandSecondary)
+                } options: {
+                    ForEach(data.activeAreas.prefix(3)) { item in
+                        let lane: CaptureKind = item.name == "Health" ? .reminder : item.name == "Personal" ? .note : .idea
+                        let title = item.name == "Career" ? "An idea for work" : item.name == "Health" ? "Remember to stretch" : item.name == "Personal" ? "Weekend packing list" : "An idea for \(item.name)"
+                        StarterAction(title: title, icon: lane.symbol, detail: "\(item.name) · \(lane.name)") {
+                            guard text.trimmed.isEmpty else { return }
+                            area = item
+                            kind = lane
+                            text = title
+                            focused = true
+                        }.disabled(!text.trimmed.isEmpty)
+                        Divider()
+                    }
+                }
+            } else if duo { duoBody } else { standard }
         }
         .background(Color(.systemBackground))
         .commandScreen()
@@ -436,6 +475,7 @@ struct CaptureView: View {
             }
         }
         .onAppear {
+            if showsStarter && text.isEmpty && area == nil && due == nil { kind = .idea }
             if !sermonCapture, kind == .sermon { kind = .task }
         }
         .onChange(of: sermonCapture) { _, on in
@@ -734,7 +774,7 @@ struct CaptureView: View {
         .presentationDetents([.medium, .large])
     }
 
-    private var prompt: String { "What's on your mind?" }
+    private var prompt: String { showsStarter ? "Write a quick thought…" : "What's on your mind?" }
 
     private func capture(as lane: CaptureKind? = nil) {
         let chosen = lane ?? kind
@@ -748,6 +788,7 @@ struct CaptureView: View {
             clearSelection()
             showArchived = false
             if duo { selectedCapture = item.id }
+            else if kind == .idea { kind = .task }
             savedID = item.id
             position.scrollTo(edge: .top)
             workspace.feedback += 1

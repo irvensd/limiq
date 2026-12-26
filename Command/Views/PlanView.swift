@@ -7,6 +7,9 @@ struct PlanView: View {
     @State private var mode: Mode = .day
     private var weekly: Bool { mode == .week }
     @Environment(\.dynamicTypeSize) private var textSize
+    @AppStorage("starter.plan.\(AppLaunch.storeName)") private var dismissedStarter = false
+    @AppStorage(FirstStep.key) private var firstSteps = -1
+    @State private var browsing = false
     @State private var picking = false
     @State private var showAvailability = false
     @State private var showCalendar = false
@@ -272,7 +275,11 @@ struct PlanView: View {
 
     var body: some View {
         Group {
-            if duo { duoPlan } else { standard }
+            if firstSteps >= 0 && !dismissedStarter && !browsing && mode == .day &&
+                selected.day == data.now.day && data.agenda(selected).isEmpty &&
+                data.committed(on: selected).isEmpty && data.routines.isEmpty {
+                starterPlan
+            } else if duo { duoPlan } else { standard }
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -286,6 +293,40 @@ struct PlanView: View {
         }
         .sheet(isPresented: $showCalendar) {
             NavigationStack { IntegrationsView(showsDone: true, showsHealth: false) }
+        }
+    }
+
+    private var starterPlan: some View {
+        let load = data.load(on: selected)
+        let slot = load.windows.compactMap { window -> TimeWindow? in
+            let earliest = max(data.now.addingTimeInterval(60), window.start)
+            let rounded = Date(timeIntervalSince1970: ceil(earliest.timeIntervalSince1970 / 900) * 900)
+            let end = rounded.addingTimeInterval(1800)
+            return end <= window.end ? TimeWindow(start: rounded, end: end) : nil
+        }.first
+        return StarterPage(title: "Plan", heading: slot == nil ? "Availability" : "Suggested block",
+                           hint: "Suggestions use your working hours and protected time.", dismissed: $dismissedStarter) {
+            Text(selected.formatted(.dateTime.month(.wide).year())).foregroundStyle(Color.command)
+            weekStrip
+            Text("Nothing scheduled today").font(.title2.bold())
+            Text(load.available > 0 ? "\(Metrics.duration(load.available)) open in your working hours." : "No working time left today.")
+                .font(.subheadline).foregroundStyle(Color.commandSecondary)
+            StarterAction(title: "Schedule time", icon: "plus", primary: true) {
+                workspace.editor = .block(day: selected)
+            }
+        } options: {
+            if let slot {
+                Label("Focus time", systemImage: "timer").foregroundStyle(Color.command)
+                Text(slot.start.formatted(date: .omitted, time: .shortened) + " – " + slot.end.formatted(date: .omitted, time: .shortened))
+                    .font(.subheadline).padding(.vertical, 5)
+                StarterAction(title: "Use this time", icon: "calendar.badge.plus", detail: "30 minutes") {
+                    workspace.editor = .block(day: selected, title: "Focus time", slot: slot)
+                }
+            } else {
+                StarterAction(title: "Edit working hours", icon: "clock") { showAvailability = true }
+            }
+            Divider()
+            StarterAction(title: "View full schedule", icon: "calendar") { browsing = true }
         }
     }
 

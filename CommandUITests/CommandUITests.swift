@@ -7,7 +7,7 @@ import XCTest
     override func setUp() async throws {
         continueAfterFailure = false
         app.launchEnvironment["COMMAND_UI_STORE"] = UUID().uuidString
-        if name.contains("FirstSteps") {
+        if name.contains("FirstSteps") || name.contains("StarterPages") {
             app.launchEnvironment["COMMAND_FIRST_DAY"] = name.contains("Complete") ? "busy" : "empty"
             app.launchArguments += ["-displayName", "Irvens"]
         }
@@ -340,6 +340,30 @@ import XCTest
         app.buttons["planMyDay"].tap()
         XCTAssertTrue(app.staticTexts["Choose the commitments for today."].waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["Ship notes"].exists)
+    }
+
+    func testStarterPagesOfferEditableDrafts() {
+        let tabs = app.tabBars.buttons
+        XCTAssertTrue(tabs["Workspace"].waitForExistence(timeout: 40))
+        tabs["Workspace"].tap()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Prepare a portfolio")).firstMatch.tap()
+        let project = app.textFields["projectTitle"]
+        XCTAssertTrue(project.waitForExistence(timeout: 10))
+        XCTAssertEqual(project.value as? String, "Prepare a portfolio")
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.buttons["Create a project"].waitForExistence(timeout: 10))
+        tabs["Capture"].tap()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Weekend packing list")).firstMatch.tap()
+        XCTAssertEqual(app.textFields["captureText"].value as? String, "Weekend packing list")
+        app.staticTexts["Capture"].firstMatch.tap()
+        tabs["Review"].tap()
+        app.buttons["reviewPlan"].tap()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Use this time")).firstMatch.tap()
+        let block = app.textFields["Block title"]
+        XCTAssertTrue(block.waitForExistence(timeout: 10))
+        XCTAssertEqual(block.value as? String, "Focus time")
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.buttons["Schedule time"].waitForExistence(timeout: 10))
     }
 
     func testFirstStepsComplete() {

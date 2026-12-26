@@ -357,3 +357,104 @@ extension Array where Element == StepItem {
         filter { !$0.title.trimmed.isEmpty } + (draft.trimmed.isEmpty ? [] : [StepItem(title: draft.trimmed)])
     }
 }
+
+/// First-use pages share the same content order on compact and open Duo displays.
+struct StarterPage<Lead: View, Options: View>: View {
+    @Environment(\.usesVerticalToolbar) private var rail
+    @Environment(\.dynamicTypeSize) private var size
+    let title: String
+    let heading: String
+    let hint: String
+    @Binding var dismissed: Bool
+    @ViewBuilder var lead: () -> Lead
+    @ViewBuilder var options: () -> Options
+
+    var body: some View {
+        GeometryReader { proxy in
+            let wide = rail && proxy.size.width >= 760 && !size.isAccessibilitySize
+            let compact = rail && !wide
+            let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 28))
+                              : AnyLayout(VStackLayout(spacing: compact ? 12 : 18))
+            ScrollView {
+                VStack(alignment: .leading, spacing: compact ? 10 : 18) {
+                    Text(title).font(CommandDesign.pageTitle).accessibilityAddTraits(.isHeader)
+                    layout {
+                        VStack(alignment: .leading, spacing: compact ? 9 : 14) {
+                            lead()
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(compact ? 15 : 21)
+                        .background(LinearGradient(colors: [.orange.opacity(0.18), .orange.opacity(0.03)],
+                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .clipShape(RoundedRectangle(cornerRadius: 23))
+                        VStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 0) {
+                                HStack {
+                                    Text(heading).font(CommandDesign.sectionTitle)
+                                    Spacer()
+                                    Menu {
+                                        Button("Dismiss suggestions") { dismissed = true }
+                                    } label: {
+                                        Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                                    }.accessibilityLabel("Suggestion options")
+                                }
+                                options()
+                            }
+                            .padding(.horizontal, 17).padding(.vertical, 7)
+                            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22))
+                            .overlay(RoundedRectangle(cornerRadius: 22).stroke(.secondary.opacity(0.18)))
+                            Text(hint).font(.footnote).foregroundStyle(Color.commandSecondary)
+                        }.frame(maxWidth: .infinity)
+                    }
+                }.padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 32)
+            }
+        }
+    }
+}
+
+struct StarterAction: View {
+    let title: String
+    let icon: String
+    var detail = ""
+    var primary = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            if primary {
+                Label(title, systemImage: icon).font(.body.weight(.semibold))
+                    .padding(.horizontal, 12).padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .foregroundStyle(Color(uiColor: .systemBackground))
+                    .background(Color.command, in: Capsule())
+            } else {
+                HStack(spacing: 12) {
+                    Image(systemName: icon).foregroundStyle(Color.command)
+                        .frame(width: 36, height: 36).background(.orange.opacity(0.13), in: RoundedRectangle(cornerRadius: 11))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title).font(.body.weight(.medium))
+                        if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(Color.commandSecondary) }
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                }.padding(.vertical, 8).frame(minHeight: 60).contentShape(Rectangle())
+            }
+        }.multilineTextAlignment(.leading).buttonStyle(.plain)
+    }
+}
+
+extension LifeArea {
+    var starterProject: String {
+        switch name {
+        case "Career": "Prepare a portfolio"
+        case "Health": "Build a walking routine"
+        case "Personal": "Plan a weekend away"
+        case "Ministry": "Organize a gathering"
+        case "Business": "Plan a product launch"
+        case "Public Speaking": "Prepare a talk"
+        case "Finances": "Review monthly spending"
+        case "Creative Lab": "Sketch a new concept"
+        default: "My first \(name) project"
+        }
+    }
+}

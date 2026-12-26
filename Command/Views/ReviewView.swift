@@ -4,6 +4,8 @@ struct ReviewView: View {
     @Environment(\.records) private var data
     @Environment(Workspace.self) private var workspace
     @Binding var tab: Int
+    @AppStorage("starter.review.\(AppLaunch.storeName)") private var dismissedStarter = false
+    @AppStorage(FirstStep.key) private var firstSteps = -1
     @State private var offset = 0
     @State private var selectedDay: Int?
 
@@ -11,7 +13,43 @@ struct ReviewView: View {
         let week = data.now.days(offset * 7).week
         let report = WeeklyReport(data, week: week)
         Group {
-            if duo {
+            if firstSteps >= 0 && !dismissedStarter && offset == 0 && !report.hasReviewActivity &&
+                report.unfinished.isEmpty && report.overdue.isEmpty && report.neglectedGoals.isEmpty &&
+                data.programs.isEmpty && !data.workouts.contains(where: { week.includes($0.start) }) &&
+                !workspace.health.reading.workouts.contains(where: { week.includes($0.start) }) &&
+                !data.deliveries.contains(where: { week.includes($0.date) }) &&
+                ModuleStore.load().pinned.isEmpty && data.running == nil {
+                StarterPage(title: "Review", heading: "What you’ll see", hint: "Your weekly summary updates as you go.",
+                            dismissed: $dismissedStarter) {
+                    Label("This week", systemImage: "chart.bar").foregroundStyle(Color.command)
+                    HStack(spacing: 0) {
+                        ForEach(0..<7, id: \.self) { index in
+                            let day = week.start.days(index)
+                            VStack {
+                                Text(day.formatted(.dateTime.weekday(.narrow))).font(.caption)
+                                Text(day.formatted(.dateTime.day())).font(.body.weight(.medium))
+                                    .frame(minWidth: 32, minHeight: 32)
+                                    .foregroundStyle(day == data.now.day ? Color(uiColor: .systemBackground) : Color.primary)
+                                    .background(day == data.now.day ? Color.command : Color.clear, in: Circle())
+                            }.frame(maxWidth: .infinity)
+                        }
+                    }.dynamicTypeSize(...DynamicTypeSize.xLarge)
+                    Text(data.tasks.isEmpty && data.sessions.isEmpty && data.blocks.isEmpty ? "Your first week" : "A fresh week")
+                        .font(.title2.bold())
+                    Text("Finish a task, run a focus timer or schedule a block to see your week take shape.")
+                        .font(.subheadline).foregroundStyle(Color.commandSecondary)
+                    StarterAction(title: "Start a focus timer", icon: "timer", primary: true) { workspace.editor = .focus() }
+                } options: {
+                    StarterAction(title: "Tasks completed", icon: "checkmark.circle", detail: "Open Today") { tab = 0 }
+                    Divider()
+                    StarterAction(title: "Time spent focusing", icon: "clock", detail: "Start a timed session") { workspace.editor = .focus() }
+                    Divider()
+                    StarterAction(title: "Time scheduled", icon: "calendar", detail: "Add a block in Plan") {
+                        workspace.calendar.selectedDay = data.now.day
+                        tab = 3
+                    }.accessibilityIdentifier("reviewPlan")
+                }
+            } else if duo {
                 duoReview(report, week: week)
             } else {
                 standard(report, week: week)

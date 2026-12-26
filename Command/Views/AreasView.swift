@@ -18,6 +18,9 @@ private enum WorkspacePin {
 
 struct WorkspaceHome: View {
     @AppStorage(WorkspacePin.key) private var pinnedID = ""
+    @AppStorage("starter.workspace.\(AppLaunch.storeName)") private var dismissedStarter = false
+    @AppStorage(FirstStep.key) private var firstSteps = -1
+    @State private var browsing = false
     @State private var choosingProject = false
     @State private var recentEntry: CustomEntry?
 
@@ -38,7 +41,27 @@ struct WorkspaceHome: View {
         let folders = data.hubs.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         let pinned = modules.contains(.projects) ? activeProjects.first { $0.id.uuidString == pinnedID } : nil
         Group {
-            if verticalBars { duo(modules, folders, pinned) } else { standard(modules, folders, pinned) }
+            if firstSteps >= 0 && !dismissedStarter && !browsing && folders.isEmpty &&
+                data.projects.isEmpty && data.goals.isEmpty && data.routines.isEmpty &&
+                data.programs.isEmpty && data.workouts.isEmpty && data.sermons.isEmpty &&
+                data.research.isEmpty && ModuleStore.load() == .standard && !data.activeAreas.isEmpty {
+                StarterPage(title: "Workspace", heading: "Ideas for your areas",
+                            hint: "Choose an idea to edit it before saving.", dismissed: $dismissedStarter) {
+                    Image(systemName: "folder.fill").font(.largeTitle).foregroundStyle(.orange.gradient)
+                    Text("Start your first project").font(.title2.bold())
+                    Text("Keep related tasks together. Choose an idea or name your own project.")
+                        .font(.subheadline).foregroundStyle(Color.commandSecondary)
+                    StarterAction(title: "Create a project", icon: "plus", primary: true) { workspace.editor = .project() }
+                    Button("Browse all modules") { browsing = true }.frame(maxWidth: .infinity, minHeight: 44)
+                } options: {
+                    ForEach(data.activeAreas.prefix(3)) { area in
+                        StarterAction(title: area.starterProject, icon: area.symbol, detail: area.name) {
+                            workspace.editor = .project(area: area, suggestion: area.starterProject)
+                        }
+                        Divider()
+                    }
+                }
+            } else if verticalBars { duo(modules, folders, pinned) } else { standard(modules, folders, pinned) }
         }
         .sheet(item: $recentEntry) { entry in
             if let hub = data.hubs.first(where: { $0.id == entry.workspaceID }) {

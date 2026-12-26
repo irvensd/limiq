@@ -194,7 +194,7 @@ struct WeeklyReport {
 enum Editor: Identifiable {
     case task(TaskItem? = nil, area: LifeArea? = nil, project: Project? = nil, inbox: InboxItem? = nil, date: Date? = nil)
     case area(LifeArea? = nil)
-    case project(Project? = nil, area: LifeArea? = nil, inbox: InboxItem? = nil, status: ProjectStatus = .active)
+    case project(Project? = nil, area: LifeArea? = nil, inbox: InboxItem? = nil, status: ProjectStatus = .active, suggestion: String = "")
     case goal(Goal? = nil, area: LifeArea)
     case block(ScheduleBlock? = nil, day: Date, title: String = "", protected: Bool = false, slot: TimeWindow? = nil)
     case inbox(InboxItem)

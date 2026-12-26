@@ -98,11 +98,11 @@ struct ProjectEditor: View {
         case set(WorkRole)
     }
 
-    init(project: Project?, area: LifeArea?, inbox: InboxItem?, status: ProjectStatus) {
+    init(project: Project?, area: LifeArea?, inbox: InboxItem?, status: ProjectStatus, suggestion: String = "") {
         self.project = project
         self.inbox = inbox
         _area = State(initialValue: project?.area ?? area)
-        _title = State(initialValue: project?.title ?? inbox?.text ?? "")
+        _title = State(initialValue: project?.title ?? inbox?.text ?? suggestion)
         _notes = State(initialValue: project?.notes ?? "")
         _resources = State(initialValue: project?.resources ?? "")
         _status = State(initialValue: project?.status ?? status)

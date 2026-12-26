@@ -239,6 +239,8 @@ struct CommandTabs: View {
     #if DEBUG
     @State private var tab: Int = {
         guard AppLaunch.storeName.hasPrefix("UITest-") else { return 0 }
+        if let raw = ProcessInfo.processInfo.environment["COMMAND_STARTER_TAB"],
+           let index = Int(raw), (0...4).contains(index) { return index }
         if ProcessInfo.processInfo.environment["COMMAND_REVIEW"] != nil { return 4 }
         if ProcessInfo.processInfo.environment["COMMAND_PLAN"] != nil { return 3 }
         if ProcessInfo.processInfo.environment["COMMAND_CAPTURE"] != nil { return 2 }
@@ -328,8 +330,8 @@ struct CommandTabs: View {
                 case let .task(task, area, project, inbox, date):
                     TaskEditor(task: task, area: area, project: project, inbox: inbox, date: date)
                 case let .area(area): AreaEditor(area: area)
-                case let .project(project, area, inbox, status):
-                    ProjectEditor(project: project, area: area, inbox: inbox, status: status)
+                case let .project(project, area, inbox, status, suggestion):
+                    ProjectEditor(project: project, area: area, inbox: inbox, status: status, suggestion: suggestion)
                 case let .goal(goal, area): GoalEditor(goal: goal, area: area)
                 case let .block(block, day, title, protected, slot):
                     BlockEditor(block: block, day: day, suggested: title, protected: protected, slot: slot)

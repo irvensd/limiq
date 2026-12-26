@@ -435,180 +435,380 @@ struct AvailabilityEditor: View {
 struct OnboardingView: View {
     @Environment(Workspace.self) private var workspace
     @State private var step = 0
-    @State private var selected: Set<String> = Set(FirstRun.defaults.map(\.0))
+    @State private var selected: Set<String> = ["Career", "Health", "Personal"]
     @State private var custom = ""
     @State private var added: [String] = []
-    @State private var roles: [String: WorkRole] = [:]
+    @State private var roles: [String: WorkRole] = ["Career": .strategic, "Personal": .hobby]
     @State private var workStart = 8
     @State private var workEnd = 18
     @State private var protectStart = 21
     @State private var protectEnd = 22
     @State private var evening = false
-    @State private var restWeekends = true
-    @AppStorage("displayName") private var displayName = ""
-
-    @State private var welcoming = true
+    @Environment(\.usesVerticalToolbar) private var duo
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var size
+    @State private var displayName = ""
+    @State private var days = Set(0..<5)
+    @State private var expanded = false
+    @State private var adding = false
+    @FocusState private var typing: Bool
+
+    private let featured = ["Career", "Health", "Personal", "Business"]
+    private let weekdays = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"]
+    private var names: [String] { featured + FirstRun.defaults.map(\.0).filter { !featured.contains($0) } + added }
+    private var chosen: [String] { names.filter(selected.contains) }
+    private var count: String { "\(chosen.count) \(chosen.count == 1 ? "area" : "areas")" }
+    private var valid: Bool { !days.isEmpty && workStart < workEnd && protectStart < protectEnd }
+    private var schedule: String {
+        let when = days == Set(0..<5) ? "Weekdays" : days.sorted().map { weekdays[$0] }.joined(separator: ", ")
+        return valid ? "\(when), \(clock(workStart)) – \(clock(workEnd))" : "Check your hours"
+    }
+    private var connections: String {
+        var list: [String] = []
+        if workspace.calendar.enabled && !workspace.calendar.denied { list.append("Calendar") }
+        if workspace.health.enabled { list.append("Health requested") }
+        if workspace.reminders.status == .authorized { list.append("Notifications") }
+        return list.isEmpty ? "No connections enabled" : list.joined(separator: ", ")
+    }
+    private var action: String {
+        switch step {
+        case 0: "Get started"
+        case 2: "Continue with \(count)"
+        case 4 where connections == "No connections enabled": "Continue without connecting"
+        case 5: "Open Limiqo"
+        default: "Continue"
+        }
+    }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if welcoming {
-                    welcome
-                } else {
-                    Form {
-                        switch step {
-                        case 0: areasStep
-                        case 1: roleStep
-                        case 2: availabilityStep
-                        default: permissionStep
+        GeometryReader { geo in
+            let split = duo && geo.size.width >= 760 && !size.isAccessibilitySize
+            VStack(spacing: 0) {
+                navigation
+                HStack(spacing: 0) {
+                    if split {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 50) {
+                                intro
+                                if step == 2 { summary("Your workspace", chosen.joined(separator: " · ")) }
+                                if step == 3 { summary("Your week", schedule) }
+                                if step == 4 { summary("Your privacy", connections) }
+                            }.padding(26).frame(maxWidth: .infinity, minHeight: max(0, geo.size.height - 80), alignment: .leading)
+                        }
+                        Divider().padding(.vertical, 24)
+                    }
+                    VStack(spacing: 0) {
+                        GeometryReader { space in
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 24) {
+                                    if !split { intro }
+                                    controls(split)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 16)
+                                .frame(minHeight: space.size.height, alignment: split || step == 0 ? .center : .top)
+                            }.scrollDismissesKeyboard(.interactively).scrollBounceBehavior(.basedOnSize)
+                        }
+                        if !typing || geo.size.height > 330 { actions }
+                    }.padding(.horizontal, 24).frame(maxWidth: 475)
+                }.id(step)
+            }.frame(maxWidth: .infinity)
+        }
+        .background((scheme == .dark ? Color(white: 0.055) : Color(red: 0.988, green: 0.98, blue: 0.969)).ignoresSafeArea())
+        .alert("Custom area", isPresented: $adding) {
+            TextField("Area name", text: $custom)
+            Button("Cancel", role: .cancel) {}
+            Button("Add") {
+                added.append(custom.trimmed)
+                selected.insert(custom.trimmed)
+                expanded = true
+            }.disabled(custom.trimmed.isEmpty || names.contains { $0.localizedCaseInsensitiveCompare(custom.trimmed) == .orderedSame })
+        }
+    }
+
+    private var navigation: some View {
+        HStack {
+            if step > 0 {
+                Button { typing = false; step -= 1 } label: {
+                    Image(systemName: "chevron.left").frame(width: 44, height: 44)
+                }.foregroundStyle(.primary).accessibilityLabel("Back")
+            }
+            Spacer()
+            if step < 5 {
+                Button("Skip") { finish(names: FirstRun.defaults.map(\.0), examples: false, skipping: true) }
+                    .frame(minHeight: 44).accessibilityIdentifier("onboardingSkip")
+            }
+        }.padding(.leading, 10).padding(.trailing, 24)
+        .overlay {
+            if (1...4).contains(step) && !size.isAccessibilitySize {
+                HStack(spacing: 6) {
+                    ForEach(1...4, id: \.self) { i in
+                        Capsule().fill(i <= step ? Color.command : Color.secondary.opacity(0.22))
+                            .frame(width: 23, height: 5)
+                    }
+                }.accessibilityElement().accessibilityLabel("Step \(step) of 4")
+            }
+        }
+    }
+
+    private var actions: some View {
+        VStack(spacing: 6) {
+            if step == 5 {
+                Button("Try with sample data") { finish(names: chosen, examples: true) }
+                    .frame(minHeight: 44).accessibilityIdentifier("onboardingExamples")
+            }
+            Button {
+                typing = false
+                if step == 5 { finish(names: chosen, examples: false) }
+                else { step += 1 }
+            } label: {
+                Text(action).font(.headline).multilineTextAlignment(.center)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .foregroundStyle(scheme == .dark ? Color.black : Color.white)
+                    .background(Color.command, in: Capsule())
+            }.buttonStyle(.plain).disabled(step == 3 && !valid)
+                .opacity(step == 3 && !valid ? 0.45 : 1)
+                .accessibilityIdentifier(step == 0 ? "onboardingStart" : step == 5 ? "onboardingEmpty" : "onboardingNext")
+        }.padding(.top, 8).padding(.bottom, typing ? 6 : 20)
+    }
+
+    @ViewBuilder private var intro: some View {
+        if step == 0 {
+            VStack(spacing: 38) {
+                Image("LimiqoStacked").resizable().scaledToFit().frame(maxWidth: 190).accessibilityLabel("Limiqo")
+                Text("Less noise.\nMore done.").font(.largeTitle).multilineTextAlignment(.center)
+            }.frame(maxWidth: .infinity)
+        } else if step == 5 {
+            VStack(spacing: 16) {
+                Image(systemName: "checkmark").font(.largeTitle).foregroundStyle(Color.command)
+                    .frame(width: 72, height: 72).background(Color.command.opacity(0.1), in: Circle())
+                Text(displayName.trimmed.isEmpty ? "All set." : "All set, \(displayName.trimmed).")
+                    .font(.largeTitle.weight(.medium)).accessibilityAddTraits(.isHeader)
+                Text("Your workspace is ready.").foregroundStyle(.secondary)
+            }.multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 14)
+        } else {
+            let labels = ["Personalize", "Workspace", "Availability", "Connections"]
+            let headings = ["What should we\ncall you?", "Your areas", "Your usual hours", "Connect your apps"]
+            let descriptions = ["Your first name is enough.", "Pick an area, then set its priority.", "When should Limiqo suggest time for your tasks?", "Choose what to share. You can change this later in Settings."]
+            VStack(alignment: .leading, spacing: 12) {
+                Text("0\(step)   /   \(labels[step - 1].uppercased())")
+                    .font(.caption.bold()).tracking(1.2).foregroundStyle(Color.command)
+                Text(headings[step - 1]).font(.largeTitle.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                Text(descriptions[step - 1]).foregroundStyle(Color.commandSecondary)
+            }.padding(.top, duo ? 0 : 16)
+        }
+    }
+
+    @ViewBuilder private func controls(_ split: Bool) -> some View {
+        switch step {
+        case 0:
+            if split {
+                info("plus", "Capture an idea", "Save it for later in your inbox.")
+                info("calendar", "Make time for it", "Find a place in your schedule.")
+                info("checkmark", "Review your week", "See what you finished.")
+            }
+        case 1:
+            VStack(alignment: .leading, spacing: 10) {
+                Text("First name · Optional").font(.subheadline).foregroundStyle(.secondary)
+                TextField("Your name", text: $displayName).textContentType(.givenName)
+                    .focused($typing).submitLabel(.done).onSubmit { typing = false }
+                    .padding().background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.command.opacity(typing ? 1 : 0.3)))
+                    .accessibilityIdentifier("onboardingName")
+            }
+            summary("Today", displayName.trimmed.isEmpty ? "Good morning" : "Good morning, \(displayName.trimmed)")
+        case 2: areaList
+        case 3: hours
+        case 4: permissions
+        default:
+            Label("\(count) selected", systemImage: "briefcase")
+            Divider()
+            Label(schedule, systemImage: "calendar")
+            Divider()
+            Label(connections, systemImage: "lock")
+        }
+    }
+
+    private func summary(_ label: String, _ heading: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(label.uppercased()).font(.caption.bold()).tracking(1).foregroundStyle(Color.command)
+            Text(heading).font(.title2.weight(.medium))
+            if step == 1 { Text("What would you like to focus on?").font(.subheadline).foregroundStyle(.secondary) }
+        }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 20))
+    }
+
+    private func tile(_ symbol: String) -> some View {
+        Image(systemName: symbol).foregroundStyle(Color.command)
+            .frame(width: 42, height: 42).background(Color.command.opacity(0.10), in: RoundedRectangle(cornerRadius: 13))
+    }
+
+    private func info(_ symbol: String, _ title: String, _ detail: String) -> some View {
+        HStack(spacing: 12) {
+            tile(symbol)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.headline)
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var areaList: some View {
+        VStack(spacing: 6) {
+            ForEach(expanded ? names : featured, id: \.self) { area in
+                let picked = selected.contains(area)
+                HStack {
+                    Button { toggle(area) } label: {
+                        tile(FirstRun.symbol(for: area).0)
+                    }.accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Button(area) { toggle(area) }.font(.headline).foregroundStyle(.primary)
+                        if picked {
+                            Menu {
+                                ForEach(WorkRole.allCases, id: \.self) { role in
+                                    Button(role.name) { roles[area] = role }
+                                }
+                            } label: {
+                                Label((roles[area] ?? .ongoing).name, systemImage: "chevron.down")
+                                    .font(.subheadline).foregroundStyle(Color.commandSecondary)
+                            }.accessibilityHint("Change priority for \(area)")
                         }
                     }
-                    .navigationTitle(titles[step])
-                }
+                    Spacer()
+                    Button { toggle(area) } label: {
+                        Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                            .font(.title2).foregroundStyle(picked ? Color.command : Color.secondary)
+                            .frame(width: 44, height: 44)
+                    }.accessibilityLabel(area).accessibilityValue(picked ? "Selected" : "Not selected")
+                }.frame(minHeight: 54)
+                Divider()
             }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Skip") { finish(names: FirstRun.defaults.map(\.0), examples: false) }
-                        .accessibilityIdentifier("onboardingSkip")
-                }
-                if !welcoming && step < 3 {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Next") { step += 1 }.accessibilityIdentifier("onboardingNext")
-                    }
-                }
-            }
+            AdaptiveHeader {
+                Button(expanded ? "Show fewer" : "View all areas") { expanded.toggle() }
+            } action: {
+                Button("+ Custom area") { custom = ""; adding = true }
+            }.frame(minHeight: 44)
         }
     }
 
-    private var welcome: some View {
-        GeometryReader { bounds in
-            ScrollView {
-                VStack(spacing: 0) {
-                    Spacer(minLength: 24)
-                    Image("LimiqoStacked").resizable().scaledToFit()
-                        .frame(width: min(204, bounds.size.width * 0.47))
-                        .accessibilityLabel("Limiqo")
-                    Text("Less noise.\nMore done.")
-                        .font(.largeTitle.weight(.regular))
-                        .multilineTextAlignment(.center)
-                        .padding(.top, 38)
-                    Spacer(minLength: 48)
+    private func toggle(_ area: String) {
+        if !selected.insert(area).inserted { selected.remove(area) }
+    }
+
+    private func clock(_ hour: Int) -> String {
+        if hour == 24 { return "Midnight" }
+        return Date.now.at(hour).formatted(.dateTime.hour().minute())
+    }
+
+    private func hourPicker(_ title: String, _ value: Binding<Int>, _ range: ClosedRange<Int>) -> some View {
+        Menu {
+            Picker(title, selection: value) {
+                ForEach(range, id: \.self) { Text(clock($0)).tag($0) }
+            }
+        } label: {
+            Text(clock(value.wrappedValue)).monospacedDigit().fixedSize()
+                .padding(.horizontal, 9).padding(.vertical, 8)
+                .background(Color.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
+        }.accessibilityLabel(title).accessibilityValue(clock(value.wrappedValue))
+    }
+
+    private var hours: some View {
+        VStack(spacing: 12) {
+            let columns = size.isAccessibilitySize ? 3 : 7
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: columns)) {
+                ForEach(0..<7, id: \.self) { day in
+                    let picked = days.contains(day)
                     Button {
-                        welcoming = false
+                        if !days.insert(day).inserted { days.remove(day) }
                     } label: {
-                        Text("Get started").font(.headline)
-                            .frame(maxWidth: .infinity, minHeight: 54)
-                            .foregroundStyle(scheme == .dark ? Color.black : Color.white)
-                            .background(Color.command, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("onboardingStart")
-                    .frame(maxWidth: 410)
-                    .padding(.bottom, 24)
-                }
-                .padding(.horizontal, 26)
-                .frame(maxWidth: .infinity, minHeight: bounds.size.height)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-        }
-        .background((scheme == .dark ? Color(white: 0.045) :
-            Color(red: 0.985, green: 0.974, blue: 0.956)).ignoresSafeArea())
-    }
-
-    private var titles: [String] { ["Your areas", "What matters", "Your time", "Permissions"] }
-    private var names: [String] { FirstRun.defaults.map(\.0) + added }
-
-    private var areasStep: some View {
-        Section {
-            TextField("Your name", text: $displayName)
-            ForEach(names, id: \.self) { name in
-                Toggle(name, isOn: Binding(get: { selected.contains(name) }, set: { on in
-                    if on { selected.insert(name) } else { selected.remove(name) }
-                }))
-            }
-            HStack {
-                TextField("Add an area", text: $custom)
-                Button("Add") {
-                    let name = custom.trimmed
-                    guard !name.isEmpty, !names.contains(name) else { return }
-                    added.append(name)
-                    selected.insert(name)
-                    custom = ""
-                }.disabled(custom.trimmed.isEmpty)
-            }
-        } header: { Text("Step 1 of 4") } footer: {
-            Text("Choose the parts of life you want to organize. You can change them later in Settings.")
-        }
-    }
-
-    private var roleStep: some View {
-        Section {
-            let chosen = names.filter { selected.contains($0) }
-            if chosen.isEmpty { Text("No areas selected. You can still start with an empty workspace.").foregroundStyle(.secondary) }
-            ForEach(chosen, id: \.self) { name in
-                Picker(name, selection: Binding(get: { roles[name] ?? .ongoing }, set: { roles[name] = $0 })) {
-                    ForEach(WorkRole.allCases, id: \.self) { Text($0.name).tag($0) }
+                        Text(String(weekdays[day].prefix(1))).font(.body.weight(.medium))
+                            .frame(minWidth: 38, minHeight: 38)
+                            .foregroundStyle(picked ? (scheme == .dark ? Color.black : Color.white) : Color.primary)
+                            .background(picked ? Color.command : Color.secondary.opacity(0.1), in: Circle())
+                            .frame(minHeight: 44)
+                    }.accessibilityLabel(weekdays[day]).accessibilityAddTraits(picked ? .isSelected : [])
                 }
             }
-        } header: { Text("Step 2 of 4") } footer: {
-            Text("Strategic priority influences suggestions. It does not outrank a critical or overdue commitment.")
-        }
-    }
-
-    private var availabilityStep: some View {
-        Section {
-            Stepper("Available from \(workStart):00", value: $workStart, in: 0...23)
-            Stepper("Until \(workEnd):00", value: $workEnd, in: 1...23)
-            Toggle("Evening window, 7–9 PM", isOn: $evening)
-            Stepper("Protected from \(protectStart):00", value: $protectStart, in: 0...23)
-            Stepper("Protected until \(protectEnd):00", value: $protectEnd, in: 0...23)
-            Toggle("Weekends are rest days", isOn: $restWeekends)
-        } header: { Text("Step 3 of 4") } footer: {
-            Text("Weekday windows repeat every week. You can add more days, overnight hours, and exceptions in Settings.")
-        }
-    }
-
-    private var permissionStep: some View {
-        Section {
-            CalendarControl()
-            switch workspace.reminders.status {
-            case .notDetermined:
-                Button("Enable notifications") { Task { await workspace.reminders.authorize() } }
-            case .denied: PermissionLink("Notifications")
-            default: Label("Notifications ready", systemImage: "bell.badge")
+            LabeledContent("Start") { hourPicker("Start", $workStart, 0...23) }
+            Divider()
+            LabeledContent("Finish") { hourPicker("Finish", $workEnd, 1...24) }
+            Divider()
+            AdaptiveHeader { Text("Protected time") } action: {
+                let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 4))
+                layout {
+                    hourPicker("Protected from", $protectStart, 0...23)
+                    Text("–")
+                    hourPicker("Protected until", $protectEnd, 1...24)
+                }
             }
-            Button("Start with an empty workspace") { finish(names: names.filter { selected.contains($0) }, examples: false) }
-                .accessibilityIdentifier("onboardingEmpty")
-            Button("Start with demonstration data") { finish(names: names.filter { selected.contains($0) }, examples: true) }
-                .accessibilityIdentifier("onboardingExamples")
-        } header: { Text("Step 4 of 4") } footer: {
-            Text("Calendar and notifications are optional. Limiqo works without them. It asks before changing a calendar.")
+            Divider()
+            Toggle("Evening hours, 7–9 PM", isOn: $evening)
+            if !valid {
+                Text(days.isEmpty ? "Choose at least one day." : "Finish times must follow start times.")
+                    .foregroundStyle(Color.command).font(.subheadline)
+            }
         }
     }
 
-    private func finish(names: [String], examples: Bool) {
+    private var permissions: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            AdaptiveHeader {
+                info("calendar", "Calendar", "See busy times")
+            } action: {
+                if workspace.calendar.denied { PermissionLink("Calendar") }
+                else if workspace.calendar.enabled { Text("Enabled") }
+                else { Button("Connect") { Task { await workspace.calendar.connect() } }.accessibilityLabel("Connect Calendar") }
+            }
+            Divider()
+            AdaptiveHeader {
+                info("heart", "Apple Health", "Read workouts")
+            } action: {
+                if workspace.health.access == .unsupported { Text("Unavailable").font(.subheadline) }
+                else if workspace.health.enabled { Text("Requested") }
+                else { Button("Connect") { Task { await workspace.health.connect() } }.accessibilityLabel("Connect Health") }
+            }
+            Divider()
+            AdaptiveHeader {
+                info("bell", "Notifications", "Get reminders")
+            } action: {
+                switch workspace.reminders.status {
+                case .notDetermined:
+                    Button("Connect") { Task { await workspace.reminders.authorize() } }.accessibilityLabel("Connect notifications")
+                case .denied: PermissionLink("Notifications")
+                default: Text("Enabled")
+                }
+            }
+            Text("All connections are optional.").font(.subheadline).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity).padding(.top)
+        }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+    }
+
+    private func finish(names: [String], examples: Bool, skipping: Bool = false) {
         guard !AppLaunch.onboardingComplete else { return }
-        AppLaunch.onboardingComplete = true
         let context = workspace.context
         var areas: [LifeArea] = []
         for (index, name) in names.enumerated() {
             let symbol = FirstRun.symbol(for: name)
             let area = LifeArea(name, symbol.0, symbol.1 % 8, position: index)
-            area.role = roles[name] ?? .ongoing
+            area.role = skipping ? .ongoing : roles[name] ?? .ongoing
             context.insert(area)
             areas.append(area)
         }
         if examples {
             if areas.isEmpty {
-                try? FirstRun.prepare(context, examples: true)
+                do { try FirstRun.prepare(context, examples: true) }
+                catch { context.rollback(); workspace.error = error.localizedDescription; return }
             } else {
                 FirstRun.seed(context, areas, .now)
             }
         }
         var windows: [AvailabilityWindow] = []
-        let days = restWeekends ? Array(0..<5) : Array(0..<7)
+        guard workspace.save() else { return }
+        AppLaunch.onboardingComplete = true
+        workspace.now = .now
+        guard !skipping else { return }
+        UserDefaults.standard.set(displayName.trimmed, forKey: "displayName")
         if workEnd > workStart {
             for day in days {
                 windows.append(AvailabilityWindow(weekday: day, start: workStart * 60, end: workEnd * 60))
@@ -620,7 +820,7 @@ struct OnboardingView: View {
                 }
             }
         }
-        AvailabilityStore.save(AvailabilityPlan(windows: windows, restDays: restWeekends ? (1 << 5) | (1 << 6) : 0))
-        workspace.save()
+        let rest = (0..<7).filter { !days.contains($0) }.reduce(0) { $0 | (1 << $1) }
+        AvailabilityStore.save(AvailabilityPlan(windows: windows, restDays: rest))
     }
 }

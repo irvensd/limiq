@@ -7,7 +7,10 @@ import XCTest
     override func setUp() async throws {
         continueAfterFailure = false
         app.launchEnvironment["COMMAND_UI_STORE"] = UUID().uuidString
-        if name.contains("Onboarding") { app.launchEnvironment["COMMAND_ONBOARDING"] = "1" }
+        if name.contains("Onboarding") {
+            app.launchEnvironment["COMMAND_ONBOARDING"] = "1"
+            app.launchArguments += ["-appearance", name.contains("Dark") ? "2" : "1"]
+        }
         if name.contains("testTodayAgenda") || name.contains("testScheduleWeekSwipe") { app.launchEnvironment["COMMAND_AGENDA"] = "1" }
         if name.contains("testVisual") {
             let large = name.contains("Large")
@@ -333,6 +336,35 @@ import XCTest
         app.buttons["planMyDay"].tap()
         XCTAssertTrue(app.staticTexts["Choose the commitments for today."].waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["Ship notes"].exists)
+    }
+
+    func testOnboardingLight() { completeOnboarding() }
+    func testOnboardingDark() { completeOnboarding() }
+
+    private func completeOnboarding() {
+        let mode = name.contains("Dark") ? "Dark" : "Light"
+        let start = app.buttons["onboardingStart"]
+        XCTAssertTrue(start.waitForExistence(timeout: 20))
+        snapshot(mode + "1")
+        start.tap()
+        let field = app.textFields["onboardingName"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("Irvens\n")
+        let next = app.buttons["onboardingNext"]
+        for step in 2...5 {
+            XCTAssertTrue(next.waitForExistence(timeout: 8))
+            snapshot(mode + String(step))
+            next.tap()
+        }
+        let open = app.buttons["onboardingEmpty"]
+        XCTAssertTrue(open.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["All set, Irvens."].exists)
+        snapshot(mode + "6")
+        open.tap()
+        XCTAssertTrue(app.buttons["newTask"].waitForExistence(timeout: 10))
+        relaunch()
+        XCTAssertTrue(app.buttons["newTask"].waitForExistence(timeout: 10))
     }
 
     func testOnboardingSkipThenTodayPersists() {

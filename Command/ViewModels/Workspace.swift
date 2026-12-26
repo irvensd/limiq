@@ -252,7 +252,9 @@ enum Editor: Identifiable {
     @discardableResult func save(close: Bool = false) -> Bool {
         do {
             let edits = changedIDs()
+            let progress = FirstStep.pendingProgress(context)
             try context.save()
+            if let progress { UserDefaults.standard.set(progress, forKey: FirstStep.key) }
             now = .now
             if !edits.isEmpty {
                 var dates = editDates
@@ -978,5 +980,34 @@ struct CommandSnapshot: Codable {
             guard let hub = hubsBySource[item.workspace] else { continue }
             context.insert(FolderShare(workspaceID: hub.id, showsOnToday: item.showsOnToday))
         }
+    }
+}
+
+/// Only new, blank workspaces enroll. A missing key preserves the legacy dashboard.
+enum FirstStep: Int, CaseIterable {
+    case task = 1, capture = 2, project = 4, block = 8, complete = 16
+
+    static var key: String { "firstSteps.\(AppLaunch.storeName)" }
+    static var all: Int { allCases.reduce(0) { $0 | $1.rawValue } }
+    static let dismissed = 32
+
+    static func pendingProgress(_ context: ModelContext) -> Int? {
+        guard let current = UserDefaults.standard.object(forKey: key) as? Int,
+              current < all else { return nil }
+        var result = current
+        for model in context.insertedModelsArray {
+            switch model {
+            case let item as TaskItem where !item.sample: result |= task.rawValue
+            case let item as InboxItem where !item.sample: result |= capture.rawValue
+            case let item as Project where !item.sample: result |= project.rawValue
+            case let item as ScheduleBlock where !item.sample: result |= block.rawValue
+            default: break
+            }
+        }
+        for case let item as TaskItem in context.changedModelsArray + context.insertedModelsArray
+            where !item.sample && item.completed != nil {
+            result |= complete.rawValue
+        }
+        return result == current ? nil : result
     }
 }

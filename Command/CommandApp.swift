@@ -45,6 +45,29 @@ struct CommandApp: App {
                 AppLaunch.onboardingComplete = true
             }
             #if DEBUG
+            if testID != nil, areaCount == 0, let mode = ProcessInfo.processInfo.environment["COMMAND_FIRST_DAY"] {
+                let context = store.mainContext
+                let areas = try context.fetch(FetchDescriptor<LifeArea>())
+                let career = areas.first { $0.name == "Career" }
+                for area in areas where !["Career", "Health", "Personal"].contains(area.name) { context.delete(area) }
+                try context.save()
+                AvailabilityStore.save(.legacy(workStart: 9, workEnd: 18, protectStart: 0, protectEnd: 0))
+                UserDefaults.standard.set(0, forKey: FirstStep.key)
+                if mode == "busy" {
+                    let day = Date.now.day
+                    let project = Project("Product launch", area: career)
+                    context.insert(project)
+                    let task = TaskItem("Draft launch notes", area: career)
+                    task.project = project
+                    task.planned = day.at(9)
+                    context.insert(task)
+                    context.insert(InboxItem("Ideas for the launch"))
+                    context.insert(ScheduleBlock("Launch planning", start: day.at(15), end: day.at(16), area: career))
+                    let progress = FirstStep.pendingProgress(context)
+                    try context.save()
+                    if let progress { UserDefaults.standard.set(progress, forKey: FirstStep.key) }
+                }
+            }
             if testID != nil, areaCount == 0, let mode = ProcessInfo.processInfo.environment["COMMAND_REVIEW"] {
                 let context = store.mainContext
                 let areas = try context.fetch(FetchDescriptor<LifeArea>())
@@ -229,6 +252,15 @@ struct CommandTabs: View {
     private func dashboardRecords(_ records: Records) -> Records {
         var data = records
         #if DEBUG
+        if AppLaunch.storeName.hasPrefix("UITest-"), let mode = ProcessInfo.processInfo.environment["COMMAND_FIRST_DAY"] {
+            let day = data.now.day
+            data.now = day.at(9, 15)
+            data.events = mode == "busy" ? [
+                Commitment(id: "call", title: "Team call", start: day.at(10), end: day.at(10, 30)),
+                Commitment(id: "design", title: "Design review", start: day.at(11), end: day.at(12)),
+                Commitment(id: "lunch", title: "Lunch with Maya", start: day.at(13), end: day.at(14))
+            ] : []
+        }
         if AppLaunch.storeName.hasPrefix("UITest-"), ProcessInfo.processInfo.environment["COMMAND_REVIEW"] != nil {
             data.now = data.now.week.start.days(6).at(9, 41)
         }

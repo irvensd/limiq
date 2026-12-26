@@ -805,6 +805,7 @@ struct OnboardingView: View {
         }
         var windows: [AvailabilityWindow] = []
         guard workspace.save() else { return }
+        if !skipping && !examples { UserDefaults.standard.set(0, forKey: FirstStep.key) }
         AppLaunch.onboardingComplete = true
         workspace.now = .now
         guard !skipping else { return }

@@ -7,6 +7,10 @@ import XCTest
     override func setUp() async throws {
         continueAfterFailure = false
         app.launchEnvironment["COMMAND_UI_STORE"] = UUID().uuidString
+        if name.contains("FirstSteps") {
+            app.launchEnvironment["COMMAND_FIRST_DAY"] = name.contains("Complete") ? "busy" : "empty"
+            app.launchArguments += ["-displayName", "Irvens"]
+        }
         if name.contains("Onboarding") {
             app.launchEnvironment["COMMAND_ONBOARDING"] = "1"
             app.launchArguments += ["-appearance", name.contains("Dark") ? "2" : "1"]
@@ -336,6 +340,41 @@ import XCTest
         app.buttons["planMyDay"].tap()
         XCTAssertTrue(app.staticTexts["Choose the commitments for today."].waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["Ship notes"].exists)
+    }
+
+    func testFirstStepsComplete() {
+        let guide = app.buttons["firstSteps"]
+        XCTAssertTrue(guide.waitForExistence(timeout: 30))
+        XCTAssertTrue(guide.label.contains("4 of 5"))
+        guide.tap()
+        app.buttons["Complete a task"].tap()
+        app.buttons["Complete Draft launch notes"].tap()
+        XCTAssertTrue(app.buttons["Reopen Draft launch notes"].exists || !app.buttons["Complete Draft launch notes"].exists)
+        relaunch()
+        XCTAssertTrue(app.buttons["newTask"].waitForExistence(timeout: 15))
+        XCTAssertFalse(guide.exists)
+    }
+
+    func testFirstStepsSaveAndDismiss() {
+        let guide = app.buttons["firstSteps"]
+        XCTAssertTrue(guide.waitForExistence(timeout: 30))
+        XCTAssertTrue(guide.label.contains("0 of 5"))
+        app.buttons["newTask"].tap()
+        XCTAssertTrue(titleField.waitForExistence(timeout: 8))
+        titleField.tap()
+        titleField.typeText("Write release notes")
+        app.buttons["save"].tap()
+        XCTAssertTrue(guide.waitForExistence(timeout: 10))
+        XCTAssertTrue(guide.label.contains("1 of 5"))
+        relaunch()
+        XCTAssertTrue(guide.waitForExistence(timeout: 15))
+        XCTAssertTrue(guide.label.contains("1 of 5"))
+        app.buttons["First steps options"].tap()
+        app.buttons["Dismiss first steps"].tap()
+        XCTAssertTrue(guide.waitForNonExistence(timeout: 5))
+        relaunch()
+        XCTAssertTrue(app.buttons["todayMore"].waitForExistence(timeout: 15))
+        XCTAssertFalse(guide.exists)
     }
 
     func testOnboardingLight() { completeOnboarding() }

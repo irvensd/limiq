@@ -110,6 +110,37 @@ final class PlanningTests: XCTestCase {
         XCTAssertTrue(WeeklyReport(data, week: date.week).neglected.isEmpty)
     }
 
+    @MainActor func testFirstStepsOnlyCountSavedActions() throws {
+        let schema = Schema([LifeArea.self, TaskItem.self, Project.self, Goal.self, ScheduleBlock.self, InboxItem.self])
+        let store = try ModelContainer(for: schema, configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+        let context = store.mainContext
+        let workspace = Workspace(context)
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: FirstStep.key)
+        defer { defaults.set(previous, forKey: FirstStep.key) }
+        defaults.set(0, forKey: FirstStep.key)
+        context.insert(Project("Canceled"))
+        context.rollback()
+        let sample = TaskItem("Sample")
+        sample.sample = true
+        context.insert(sample)
+        XCTAssertTrue(workspace.save())
+        XCTAssertEqual(defaults.integer(forKey: FirstStep.key), 0)
+        let task = TaskItem("First")
+        context.insert(task)
+        XCTAssertTrue(workspace.save())
+        XCTAssertEqual(defaults.integer(forKey: FirstStep.key), FirstStep.task.rawValue)
+        XCTAssertTrue(workspace.capture(InboxItem("Idea"), due: nil))
+        context.insert(Project("Launch"))
+        context.insert(ScheduleBlock("Planning", start: now, end: now.addingTimeInterval(3600)))
+        XCTAssertTrue(workspace.save())
+        XCTAssertEqual(defaults.integer(forKey: FirstStep.key).nonzeroBitCount, 4)
+        workspace.toggle(task, in: Records())
+        XCTAssertEqual(defaults.integer(forKey: FirstStep.key), FirstStep.all)
+        workspace.toggle(task, in: Records())
+        XCTAssertEqual(defaults.integer(forKey: FirstStep.key), FirstStep.all)
+    }
+
     @MainActor func testStoreSeedingRecurrenceAndSampleRemoval() throws {
         let schema = Schema([LifeArea.self, TaskItem.self, Project.self, Goal.self, FocusSession.self, ScheduleBlock.self, InboxItem.self])
         let store = try ModelContainer(for: schema, configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])

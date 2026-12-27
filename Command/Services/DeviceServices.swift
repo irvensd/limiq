@@ -185,6 +185,7 @@ struct HealthReading: Equatable {
     var heartRateVariability: Double?
     var weight: Double?
     var workouts: [ImportedWorkout] = []
+    var incomplete = false
     var workoutReadFailed = false
     var refreshed: Date?
 
@@ -501,6 +502,28 @@ enum IntegrationPrefs {
     private(set) var denied = false
     private(set) var calendars: [DeviceCalendar] = []
     private(set) var lastRefresh: Date?
+    private(set) var connecting = false
+    private(set) var problem: String?
+    private var sampleStopped = false
+
+    var visibleCount: Int { calendars.filter { isIncluded($0.id) }.count }
+    var status: String {
+        if connecting { return "Connecting…" }
+        if denied { return "Full access needed" }
+        if problem != nil { return "Connection failed" }
+        guard enabled else { return "Not connected" }
+        if lastRefresh == nil { return "Checking access…" }
+        if calendars.isEmpty { return "No calendars available" }
+        return visibleCount == 0 ? "All calendars hidden" : "\(visibleCount) of \(calendars.count) calendars shown"
+    }
+
+    func disconnect() {
+        sampleStopped = true
+        enabled = false
+        problem = nil
+        refresh()
+    }
+
     private(set) var usingSample = false
     var selectedDay = Date.now.day
     var enabled = UserDefaults.standard.bool(forKey: "calendarEnabled.\(AppLaunch.storeName)") {
@@ -517,10 +540,21 @@ enum IntegrationPrefs {
     }
 
     func connect() async {
+        guard !connecting else { return }
+        connecting = true
+        defer { connecting = false }
+        problem = nil
+        sampleStopped = false
+        if ProcessInfo.processInfo.environment["COMMAND_CALENDAR_SAMPLE"] == "1" {
+            applyPreview()
+            return
+        }
         do { enabled = try await store.requestFullAccessToEvents() }
-        catch { enabled = false }
+        catch {
+            enabled = false
+            problem = error.localizedDescription
+        }
         refresh()
-        if !enabled { denied = true }
     }
 
     func isIncluded(_ id: String) -> Bool {
@@ -555,15 +589,25 @@ enum IntegrationPrefs {
         if let blocks { blockStamps = blocks }
         linkedTimes = [:]
         missingLinks = []
-        lastRefresh = Date()
+        lastRefresh = nil
+        if ProcessInfo.processInfo.environment["COMMAND_CALENDAR_SAMPLE"] == "1" {
+            if sampleStopped {
+                calendars = []
+                events = []
+                usingSample = false
+            } else { applyPreview() }
+            return
+        }
         let status = EKEventStore.authorizationStatus(for: .event)
-        denied = status == .denied || status == .restricted || status == .writeOnly
+        denied = status == .denied || status == .restricted || status == .writeOnly || (enabled && status != .fullAccess)
         guard enabled, status == .fullAccess else {
             events = []
             calendars = []
             applyPreview()
             return
         }
+        problem = nil
+        defer { lastRefresh = Date() }
         let available = store.calendars(for: .event)
         calendars = available.map {
             DeviceCalendar(id: $0.calendarIdentifier, title: $0.title, colorHex: CalendarBridge.hex($0.cgColor),
@@ -719,6 +763,13 @@ extension HealthReadingSource {
     func observe(_ onChange: @escaping @Sendable () -> Void) {}
 }
 
+private actor ReadFailures {
+    private(set) var failed = false
+    func record(_ error: Error) {
+        if (error as? HKError)?.code != .errorNoData { failed = true }
+    }
+}
+
 final class HealthKitSource: HealthReadingSource {
     private let store = HKHealthStore()
     private var observers: [HKObserverQuery] = []
@@ -743,23 +794,26 @@ final class HealthKitSource: HealthReadingSource {
         let day = now.day
         let tomorrow = day.days(1)
         let week = day.days(-7)
-        async let steps = cumulative(.stepCount, .count(), from: day, to: tomorrow)
-        async let distance = cumulative(.distanceWalkingRunning, .meter(), from: day, to: tomorrow)
-        async let energy = cumulative(.activeEnergyBurned, .kilocalorie(), from: day, to: tomorrow)
-        async let exercise = cumulative(.appleExerciseTime, .minute(), from: day, to: tomorrow)
-        async let heart = average(.heartRate, HKUnit.count().unitDivided(by: .minute()), from: day, to: tomorrow)
-        async let resting = latest(.restingHeartRate, HKUnit.count().unitDivided(by: .minute()), from: week, to: tomorrow)
-        async let variability = latest(.heartRateVariabilitySDNN, .secondUnit(with: .milli), from: week, to: tomorrow)
-        async let weight = latest(.bodyMass, .gramUnit(with: .kilo), from: week, to: tomorrow)
+        let failures = ReadFailures()
+        async let steps = cumulative(.stepCount, .count(), from: day, to: tomorrow, failures: failures)
+        async let distance = cumulative(.distanceWalkingRunning, .meter(), from: day, to: tomorrow, failures: failures)
+        async let energy = cumulative(.activeEnergyBurned, .kilocalorie(), from: day, to: tomorrow, failures: failures)
+        async let exercise = cumulative(.appleExerciseTime, .minute(), from: day, to: tomorrow, failures: failures)
+        async let heart = average(.heartRate, HKUnit.count().unitDivided(by: .minute()), from: day, to: tomorrow, failures: failures)
+        async let resting = latest(.restingHeartRate, HKUnit.count().unitDivided(by: .minute()), from: week, to: tomorrow, failures: failures)
+        async let variability = latest(.heartRateVariabilitySDNN, .secondUnit(with: .milli), from: week, to: tomorrow, failures: failures)
+        async let weight = latest(.bodyMass, .gramUnit(with: .kilo), from: week, to: tomorrow, failures: failures)
         let night = HealthMath.overnightWindow(now: now)
-        async let sleep = sleepMinutes(from: night.start, to: night.end)
+        async let sleep = sleepMinutes(from: night.start, to: night.end, failures: failures)
         async let workouts = workouts(from: day.days(-14), to: tomorrow)
-        return await HealthReading(
+        var result = await HealthReading(
             steps: steps, distance: distance, energy: energy, exerciseMinutes: exercise,
             sleepMinutes: sleep, heartRate: heart, restingHeartRate: resting,
             heartRateVariability: variability, weight: weight,
             workouts: HealthMath.deduped(workouts ?? []), workoutReadFailed: workouts == nil, refreshed: Date()
         )
+        result.incomplete = await failures.failed || result.workoutReadFailed
+        return result
     }
 
     func stopObserving() {
@@ -798,42 +852,47 @@ final class HealthKitSource: HealthReadingSource {
         .heartRate, .restingHeartRate, .heartRateVariabilitySDNN, .bodyMass
     ]
 
-    private func cumulative(_ identifier: HKQuantityTypeIdentifier, _ unit: HKUnit, from start: Date, to end: Date) async -> Double? {
+    private func cumulative(_ identifier: HKQuantityTypeIdentifier, _ unit: HKUnit, from start: Date, to end: Date, failures: ReadFailures) async -> Double? {
         guard let type = HKQuantityType.quantityType(forIdentifier: identifier) else { return nil }
         let descriptor = HKStatisticsQueryDescriptor(
             predicate: HKSamplePredicate.quantitySample(type: type, predicate: Self.range(start, end)),
             options: .cumulativeSum
         )
-        return try? await descriptor.result(for: store)?.sumQuantity()?.doubleValue(for: unit)
+        do { return try await descriptor.result(for: store)?.sumQuantity()?.doubleValue(for: unit) }
+        catch { await failures.record(error); return nil }
     }
 
-    private func average(_ identifier: HKQuantityTypeIdentifier, _ unit: HKUnit, from start: Date, to end: Date) async -> Double? {
+    private func average(_ identifier: HKQuantityTypeIdentifier, _ unit: HKUnit, from start: Date, to end: Date, failures: ReadFailures) async -> Double? {
         guard let type = HKQuantityType.quantityType(forIdentifier: identifier) else { return nil }
         let descriptor = HKStatisticsQueryDescriptor(
             predicate: HKSamplePredicate.quantitySample(type: type, predicate: Self.range(start, end)),
             options: .discreteAverage
         )
-        return try? await descriptor.result(for: store)?.averageQuantity()?.doubleValue(for: unit)
+        do { return try await descriptor.result(for: store)?.averageQuantity()?.doubleValue(for: unit) }
+        catch { await failures.record(error); return nil }
     }
 
-    private func latest(_ identifier: HKQuantityTypeIdentifier, _ unit: HKUnit, from start: Date, to end: Date) async -> Double? {
+    private func latest(_ identifier: HKQuantityTypeIdentifier, _ unit: HKUnit, from start: Date, to end: Date, failures: ReadFailures) async -> Double? {
         guard let type = HKQuantityType.quantityType(forIdentifier: identifier) else { return nil }
         let descriptor = HKSampleQueryDescriptor(
             predicates: [HKSamplePredicate.quantitySample(type: type, predicate: Self.range(start, end))],
             sortDescriptors: [SortDescriptor(\.endDate, order: .reverse)],
             limit: 1
         )
-        return try? await descriptor.result(for: store).first?.quantity.doubleValue(for: unit)
+        do { return try await descriptor.result(for: store).first?.quantity.doubleValue(for: unit) }
+        catch { await failures.record(error); return nil }
     }
 
-    private func sleepMinutes(from start: Date, to end: Date) async -> Double? {
+    private func sleepMinutes(from start: Date, to end: Date, failures: ReadFailures) async -> Double? {
         guard let type = HKCategoryType.categoryType(forIdentifier: .sleepAnalysis) else { return nil }
         let descriptor = HKSampleQueryDescriptor(
             predicates: [HKSamplePredicate.categorySample(type: type, predicate: Self.range(start, end))],
             sortDescriptors: [SortDescriptor(\.startDate)],
             limit: nil
         )
-        guard let samples = try? await descriptor.result(for: store) else { return nil }
+        let samples: [HKCategorySample]
+        do { samples = try await descriptor.result(for: store) }
+        catch { await failures.record(error); return nil }
         let asleep = samples.compactMap { sample -> HealthInterval? in
             guard let kind = Self.sleepKind(sample.value), HealthMath.counts(kind) else { return nil }
             return HealthInterval(start: sample.startDate, end: sample.endDate)
@@ -890,6 +949,21 @@ final class HealthKitSource: HealthReadingSource {
     private var session = UUID()
     private var request = UUID()
     private var observing = false
+    private(set) var refreshing = false
+    private(set) var connecting = false
+    private(set) var lastSuccess: Date?
+
+    var status: String {
+        if connecting { return "Connecting…" }
+        if refreshing { return "Refreshing…" }
+        if access == .unsupported && !usingSample { return "Unavailable" }
+        if problem != nil { return "Connection failed" }
+        guard enabled else { return "Not connected" }
+        if reading.incomplete || reading.workoutReadFailed { return "Refresh incomplete" }
+        guard reading.refreshed != nil else { return "Waiting for readings" }
+        return reading.lines.isEmpty && reading.workouts.isEmpty ? "No readings found" : "Readings available"
+    }
+
     private(set) var access: HealthAccess
     private(set) var reading = HealthReading()
     private(set) var problem: String?
@@ -916,6 +990,9 @@ final class HealthKitSource: HealthReadingSource {
     }
 
     func connect() async {
+        guard !connecting else { return }
+        connecting = true
+        defer { connecting = false }
         if ProcessInfo.processInfo.environment["COMMAND_HEALTH_SAMPLE"] == "1" {
             applySample()
             return
@@ -955,14 +1032,21 @@ final class HealthKitSource: HealthReadingSource {
         }
         let token = UUID()
         request = token
+        refreshing = true
+        defer { if request == token { refreshing = false } }
         var next = await source.refresh(now: .now)
         guard enabled, session == current, request == token else { return }
         next.workouts = HealthMath.deduped(next.workouts)
         reading = next
+        if !next.incomplete && !next.workoutReadFailed { lastSuccess = next.refreshed }
     }
 
     func disconnect() {
         session = UUID()
+        request = UUID()
+        lastSuccess = nil
+        refreshing = false
+        connecting = false
         enabled = false
         observing = false
         source.stopObserving()
@@ -1009,6 +1093,7 @@ final class HealthKitSource: HealthReadingSource {
         usingSample = true
         enabled = true
         reading = HealthReading.sample()
+        lastSuccess = reading.refreshed
         revision += 1
     }
 }

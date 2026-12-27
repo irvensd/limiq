@@ -98,6 +98,30 @@ struct IntegrationsView: View {
     var showsDone = false
     /// Plan asks only for calendars. Apple Health stays in Settings.
     var showsHealth = true
+    @State private var confirmHealth = false
+    @State private var confirmCalendar = false
+    @State private var calendarChecked: Date?
+    @State private var healthChecked: Date?
+
+    private func statusRow(_ title: String, icon: String, status: String, id: String,
+                           sample: Bool, busy: Bool, last: Date?, checked: Date?) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon).font(.title2).foregroundStyle(Color.command).frame(width: 28)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                Text(status).font(.subheadline).accessibilityIdentifier(id)
+                if sample { Text("Sample data").font(.caption.weight(.medium)).foregroundStyle(Color.command) }
+                if let last {
+                    let time = last.formatted(date: Calendar.current.isDateInToday(last) ? .omitted : .abbreviated, time: .shortened)
+                    Text(checked == last ? "Refreshed at \(time)" : "Last checked \(time)")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            if busy { ProgressView() }
+        }.padding(.vertical, 4)
+    }
 
     var body: some View {
         Form {
@@ -112,21 +136,22 @@ struct IntegrationsView: View {
     private var calendarSection: some View {
         let calendar = workspace.calendar
         return Section {
-            if calendar.usingSample {
-                Text("Sample calendars for this test. They are not from Apple Calendar.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            if calendar.denied && !calendar.usingSample {
+            statusRow("Apple Calendar", icon: "calendar", status: calendar.status, id: "calendarStatus",
+                      sample: calendar.usingSample, busy: calendar.connecting, last: calendar.lastRefresh, checked: calendarChecked)
+            if calendar.denied {
                 PermissionLink("Calendar access")
+            } else if !calendar.enabled {
+                if let issue = calendar.problem { Text(issue).font(.footnote) }
+                Button("Connect Apple Calendar", systemImage: "calendar.badge.plus") {
+                    Task { await calendar.connect() }
+                }.disabled(calendar.connecting).accessibilityIdentifier("calendarConnect")
             } else {
-                CalendarControl()
-            }
-            if calendar.enabled, let last = calendar.lastRefresh {
-                LabeledContent("Last refresh", value: last.formatted(date: .omitted, time: .shortened))
-            }
-            if calendar.enabled && !calendar.denied {
-                if calendar.calendars.isEmpty {
-                    Text("No calendars are available.").foregroundStyle(.secondary)
+                Button("Refresh calendars", systemImage: "arrow.clockwise") {
+                    calendar.refresh()
+                    calendarChecked = calendar.lastRefresh
+                }.accessibilityIdentifier("calendarRefresh")
+                if calendar.visibleCount == 0 && !calendar.calendars.isEmpty {
+                    Text("Turn on a calendar below to see its events in Today and Plan.").font(.footnote)
                 }
                 ForEach(calendar.calendars) { item in
                     VStack(alignment: .leading, spacing: 8) {
@@ -148,40 +173,52 @@ struct IntegrationsView: View {
                     }
                 }
             }
-        } header: {
-            if showsHealth { Text("Apple Calendar") }
+            if calendar.enabled {
+                Button("Disconnect Apple Calendar", role: .destructive) { confirmCalendar = true }
+                    .accessibilityIdentifier("calendarDisconnect")
+                    .confirmationDialog("Disconnect Apple Calendar?", isPresented: $confirmCalendar, titleVisibility: .visible) {
+                        Button("Disconnect", role: .destructive) { calendar.disconnect(); calendarChecked = nil }
+                    } message: { Text("Events will disappear from Limiqo. Your calendars and local blocks stay intact.") }
+            }
         } footer: {
-            Text("Limiqo can show calendars on this iPhone, including iCloud, Google, and Exchange. It asks before it adds or changes an event. Busy calendars keep their time and hide the title.")
+            Text("Busy hides event titles and keeps time reserved. Limiqo asks before changing a calendar.")
         }
     }
 
     private var healthSection: some View {
         let health = workspace.health
         return Section {
-            Text(health.usingSample ? "This is sample data for a test. It is not a reading from Apple Health." : health.access.detail)
-                .font(.footnote)
-                .accessibilityIdentifier("healthStatus")
-            if health.access != .unsupported && !health.usingSample {
-                if health.enabled {
-                    Button("Refresh") { Task { await health.refresh() } }
-                    Button("Stop using Apple Health") { health.disconnect() }
-                } else {
-                    Button("Connect Apple Health") { Task { await health.connect() } }
-                        .accessibilityIdentifier("healthConnect")
+            statusRow("Apple Health", icon: "heart.fill", status: health.status, id: "healthStatus",
+                      sample: health.usingSample, busy: health.connecting || health.refreshing,
+                      last: health.lastSuccess, checked: healthChecked)
+            if let issue = health.problem { Text(issue).font(.footnote) }
+            if health.enabled {
+                if health.reading.incomplete || health.reading.workoutReadFailed {
+                    Text("Some readings could not load. Unlock your iPhone and try again.").font(.footnote)
+                } else if health.reading.lines.isEmpty && health.reading.workouts.isEmpty && !health.refreshing {
+                    Text("Check shared categories in the Health app. Missing readings stay blank.").font(.footnote)
                 }
-            }
-            if let problem = health.problem { Text(problem).font(.footnote).foregroundStyle(.secondary) }
-            if let last = health.reading.refreshed {
-                LabeledContent("Last refresh", value: last.formatted(date: .omitted, time: .shortened))
+                Button("Refresh Health", systemImage: "arrow.clockwise") {
+                    Task {
+                        await health.refresh()
+                        healthChecked = health.reading.refreshed
+                    }
+                }.disabled(health.refreshing || health.connecting).accessibilityIdentifier("healthRefresh")
+                Button("Stop using Apple Health", role: .destructive) { confirmHealth = true }
+                    .accessibilityIdentifier("healthDisconnect")
+                    .confirmationDialog("Stop using Apple Health?", isPresented: $confirmHealth, titleVisibility: .visible) {
+                        Button("Disconnect", role: .destructive) { health.disconnect(); healthChecked = nil }
+                    } message: { Text("This clears imported readings from Limiqo. Manage sharing separately in Apple Health.") }
+            } else if health.access != .unsupported {
+                Button("Connect Apple Health", systemImage: "heart") { Task { await health.connect() } }
+                    .disabled(health.connecting).accessibilityIdentifier("healthConnect")
             }
             ForEach(health.reading.lines) { line in
                 LabeledContent(line.name, value: line.value)
                     .accessibilityIdentifier("health.\(line.id)")
             }
-            if health.enabled && !health.usingSample && health.reading.lines.isEmpty && health.reading.workouts.isEmpty {
-                Text("No readings yet. Missing data stays blank.").foregroundStyle(.secondary)
-            }
-        } header: { Text("Apple Health") } footer: {
+        } footer: {
+            Text("Read only. Choose what to share in Apple Health.")
             Text(HealthAccess.backgroundNote)
         }
     }
@@ -193,25 +230,6 @@ struct IntegrationsView: View {
 
     private func busy(_ id: String) -> Binding<Bool> {
         Binding(get: { IntegrationPrefs.busyIDs().contains(id) }, set: { workspace.calendar.setBusy(id, $0) })
-    }
-}
-
-struct CalendarControl: View {
-    @Environment(Workspace.self) private var workspace
-    var body: some View {
-        let calendar = workspace.calendar
-        if calendar.denied {
-            PermissionLink("Calendar access")
-        } else if calendar.enabled {
-            Button("Disconnect Apple Calendar", systemImage: "calendar.badge.minus") {
-                calendar.enabled = false
-                calendar.refresh()
-            }
-        } else {
-            Button("Connect Apple Calendar", systemImage: "calendar.badge.plus") {
-                Task { await calendar.connect() }
-            }.accessibilityIdentifier("calendarConnect")
-        }
     }
 }
 
@@ -247,7 +265,13 @@ struct SettingsView: View {
                 Text("Areas organize projects. Open a project to change its status, tasks, and notes.")
             }
             Section {
-                NavigationLink("Integrations") { IntegrationsView() }
+                NavigationLink { IntegrationsView() } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Integrations")
+                        Text("Calendar · \(workspace.calendar.status)\nHealth · \(workspace.health.status)")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
                     .accessibilityIdentifier("integrations")
             } footer: {
                 Text("Calendar and Apple Health stay on this iPhone. Limiqo asks before it changes a calendar.")
@@ -757,7 +781,8 @@ struct OnboardingView: View {
                 info("calendar", "Calendar", "See busy times")
             } action: {
                 if workspace.calendar.denied { PermissionLink("Calendar") }
-                else if workspace.calendar.enabled { Text("Enabled") }
+                else if workspace.calendar.connecting { ProgressView() }
+                else if workspace.calendar.enabled { Text("Connected") }
                 else { Button("Connect") { Task { await workspace.calendar.connect() } }.accessibilityLabel("Connect Calendar") }
             }
             Divider()
@@ -765,7 +790,8 @@ struct OnboardingView: View {
                 info("heart", "Apple Health", "Read workouts")
             } action: {
                 if workspace.health.access == .unsupported { Text("Unavailable").font(.subheadline) }
-                else if workspace.health.enabled { Text("Requested") }
+                else if workspace.health.connecting { ProgressView() }
+                else if workspace.health.enabled { Text(workspace.health.status).font(.subheadline) }
                 else { Button("Connect") { Task { await workspace.health.connect() } }.accessibilityLabel("Connect Health") }
             }
             Divider()

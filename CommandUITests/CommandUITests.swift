@@ -7,6 +7,11 @@ import XCTest
     override func setUp() async throws {
         continueAfterFailure = false
         app.launchEnvironment["COMMAND_UI_STORE"] = UUID().uuidString
+        if name.contains("testIntegrationStatus") {
+            app.launchEnvironment["COMMAND_CALENDAR_SAMPLE"] = "1"
+            app.launchEnvironment["COMMAND_HEALTH_SAMPLE"] = "1"
+            app.launchArguments += ["-appearance", name.contains("Dark") ? "2" : "1"]
+        }
         if name.contains("testHealthLateRun") {
             app.launchEnvironment["COMMAND_LATE_RUN"] = "1"
             app.launchEnvironment["COMMAND_HEALTH_SAMPLE"] = "1"
@@ -1057,5 +1062,50 @@ import XCTest
         let recorded = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Apple Health workouts")).firstMatch
         for _ in 0..<3 where !recorded.exists { app.swipeUp() }
         XCTAssertTrue(recorded.waitForExistence(timeout: 8))
+    }
+}
+
+extension CommandUITests {
+    func testIntegrationStatusLight() { verifyConnections("Light") }
+    func testIntegrationStatusDark() { verifyConnections("Dark") }
+
+    private func verifyConnections(_ mode: String) {
+        XCTAssertTrue(app.buttons["todayMore"].waitForExistence(timeout: 45))
+        openSettings()
+        app.buttons["integrations"].tap()
+        let calendar = app.staticTexts["calendarStatus"]
+        let health = app.staticTexts["healthStatus"]
+        XCTAssertTrue(calendar.waitForExistence(timeout: 12))
+        XCTAssertEqual(calendar.label, "2 of 2 calendars shown")
+        app.buttons["calendarRefresh"].tap()
+        let refreshed = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Refreshed at'"))
+        XCTAssertTrue(refreshed.firstMatch.waitForExistence(timeout: 8))
+        snapshot("Calendar " + mode)
+        for id in ["home", "work"] {
+            let toggle = app.switches["calendar.preview-" + id]
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+            XCTAssertTrue(app.switches["busy.preview-" + id].waitForNonExistence(timeout: 6))
+        }
+        XCTAssertEqual(calendar.label, "All calendars hidden")
+        snapshot("Hidden " + mode)
+        app.buttons["calendarDisconnect"].tap()
+        app.buttons["Disconnect"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["calendarConnect"].waitForExistence(timeout: 8))
+        XCTAssertEqual(calendar.label, "Not connected")
+        XCTAssertEqual(health.label, "Readings available")
+        app.buttons["healthRefresh"].tap()
+        XCTAssertTrue(refreshed.firstMatch.waitForExistence(timeout: 8))
+        snapshot("Health " + mode)
+        app.buttons["healthDisconnect"].tap()
+        app.buttons["Disconnect"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["healthConnect"].waitForExistence(timeout: 8))
+        XCTAssertEqual(health.label, "Not connected")
+        XCTAssertFalse(app.descendants(matching: .any)["health.steps"].exists)
+        snapshot("Disconnected " + mode)
+        app.buttons["healthConnect"].tap()
+        XCTAssertTrue(app.buttons["healthRefresh"].waitForExistence(timeout: 8))
+        app.buttons["calendarConnect"].tap()
+        XCTAssertTrue(app.buttons["calendarRefresh"].waitForExistence(timeout: 8))
+        XCTAssertEqual(calendar.label, "All calendars hidden")
     }
 }

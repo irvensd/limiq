@@ -1340,6 +1340,7 @@ extension PlanningTests {
 }
 
 private final class ControlledHealthSource: HealthReadingSource {
+    var response: HealthReading?
     var archive: [ImportedWorkout]? = []
     var requestedWeek: DateInterval?
     func workouts(from start: Date, to end: Date) async -> [ImportedWorkout]? {
@@ -1361,7 +1362,7 @@ private final class ControlledHealthSource: HealthReadingSource {
     func refresh(now: Date) async -> HealthReading {
         reads += 1
         await beforeReturn?()
-        return .sample(now: now)
+        return response ?? .sample(now: now)
     }
 
     func observe(_ onChange: @escaping @Sendable () -> Void) {
@@ -1456,5 +1457,32 @@ extension PlanningTests {
         source.beforeReturn = { [weak service] in service?.disconnect() }
         let stale = await service.history(in: week)
         XCTAssertNil(stale)
+    }
+}
+
+extension PlanningTests {
+    @MainActor func testHealthStatusDuringRefreshPartialFailureAndRecovery() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = ControlledHealthSource()
+        let service = HealthService(source: source, defaults: defaults)
+        XCTAssertEqual(service.status, "Not connected")
+        await service.connect()
+        XCTAssertEqual(service.status, "Readings available")
+        let date = try XCTUnwrap(service.lastSuccess)
+        source.beforeReturn = { [weak service] in XCTAssertEqual(service?.status, "Refreshing…") }
+        source.response = HealthReading(steps: 1, incomplete: true, refreshed: date.days(1))
+        await service.refresh()
+        XCTAssertEqual(service.status, "Refresh incomplete")
+        XCTAssertEqual(service.lastSuccess, date)
+        XCTAssertEqual(service.reading.steps, 1)
+        source.response = HealthReading(refreshed: date.days(2))
+        await service.refresh()
+        XCTAssertEqual(service.status, "No readings found")
+        XCTAssertEqual(service.lastSuccess, date.days(2))
+        service.disconnect()
+        XCTAssertNil(service.lastSuccess)
+        XCTAssertEqual(service.status, "Not connected")
     }
 }

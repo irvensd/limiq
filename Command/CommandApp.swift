@@ -45,6 +45,31 @@ struct CommandApp: App {
                 AppLaunch.onboardingComplete = true
             }
             #if DEBUG
+            if testID != nil, areaCount == 0, ProcessInfo.processInfo.environment["COMMAND_TASKS"] == "1" {
+                let studio = LifeArea("Studio", "pencil", 1, position: 10)
+                let project = Project("Northline", area: studio)
+                let context = store.mainContext
+                context.insert(studio)
+                context.insert(project)
+                let plan = DailyPlan(day: Date.now.day)
+                context.insert(plan)
+                for (index, name) in ["Send client proposal", "Review launch copy", "Book a dentist visit",
+                                      "Plan Friday workshop", "Send invoice", "Update brief"].enumerated() {
+                    let task = TaskItem(name, area: index == 2 ? nil : studio)
+                    task.minutes = [45, 30, 10, 40, 15, 20][index]
+                    if index == 0 {
+                        task.project = project
+                        task.priority = .high
+                        task.notes = "Include the revised timeline and the final estimate for design work."
+                        task.due = Date.now.day.days(3).at(16)
+                    }
+                    if index == 1 { task.steps = ["Draft", "Edit", "Review"].map { StepItem(title: $0, done: $0 != "Review") } }
+                    if index >= 4 { task.completed = .now }
+                    context.insert(task)
+                    plan.taskIDs.append(task.id)
+                }
+                try context.save()
+            }
             if testID != nil, areaCount == 0, ProcessInfo.processInfo.environment["COMMAND_LATE_RUN"] == "1" {
                 let run = TrainingProgram("Running")
                 run.weekdays = 127
@@ -313,19 +338,19 @@ struct CommandTabs: View {
         } else {
         TabView(selection: $tab) {
             Tab("Today", systemImage: "calendar", value: 0) {
-                NavigationStack { TodayView(tab: $tab) }
+                NavigationStack { TodayView(tab: $tab) }.taskUndoBanner()
             }
             Tab("Workspace", systemImage: "square.grid.2x2.fill", value: 1) {
-                NavigationStack { WorkspaceHome() }
+                NavigationStack { WorkspaceHome() }.taskUndoBanner()
             }
             Tab("Capture", systemImage: "plus.circle.fill", value: 2) {
-                NavigationStack { CaptureView() }
+                NavigationStack { CaptureView() }.taskUndoBanner()
             }
             Tab("Plan", systemImage: "calendar.badge.clock", value: 3) {
-                NavigationStack { PlanView() }
+                NavigationStack { PlanView() }.taskUndoBanner()
             }
             Tab("Review", systemImage: "chart.bar.fill", value: 4) {
-                NavigationStack { ReviewView(tab: $tab) }
+                NavigationStack { ReviewView(tab: $tab) }.taskUndoBanner()
             }
         }
         }
@@ -334,6 +359,10 @@ struct CommandTabs: View {
         .sheet(item: $workspace.editor) { editor in
             NavigationStack {
                 switch editor {
+                case let .quick(task, action):
+                    QuickTaskEditor(task: task, action: action)
+                        .presentationDetents([.medium, .large])
+                        .presentationDragIndicator(.visible)
                 case let .task(task, area, project, inbox, date):
                     TaskEditor(task: task, area: area, project: project, inbox: inbox, date: date)
                 case let .area(area): AreaEditor(area: area)
@@ -350,6 +379,7 @@ struct CommandTabs: View {
                 case let .routine(routine, area): RoutineEditor(routine: routine, area: area)
                 }
             }
+            .taskUndoBanner()
             .modifier(SaveAlert(presentedInSheet: true))
         }
         .modifier(SaveAlert(presentedInSheet: false))

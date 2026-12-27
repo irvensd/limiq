@@ -7,6 +7,7 @@ import XCTest
     override func setUp() async throws {
         continueAfterFailure = false
         app.launchEnvironment["COMMAND_UI_STORE"] = UUID().uuidString
+        if name.contains("testMyTasks") { app.launchEnvironment["COMMAND_TASKS"] = "1" }
         if name.contains("testIntegrationStatus") {
             app.launchEnvironment["COMMAND_CALENDAR_SAMPLE"] = "1"
             app.launchEnvironment["COMMAND_HEALTH_SAMPLE"] = "1"
@@ -288,6 +289,22 @@ import XCTest
         XCTAssertTrue(event.waitForExistence(timeout: 8))
     }
 
+    func testMyTasks() {
+        let complete = app.buttons["Complete Send client proposal"]
+        XCTAssertTrue(complete.waitForExistence(timeout: 10))
+        snapshot("Tasks")
+        app.buttons["Actions for Send client proposal"].tap()
+        app.buttons["Quick edit"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 5))
+        snapshot("Quick edit")
+        app.buttons["Cancel"].tap()
+        complete.tap()
+        XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 4))
+        snapshot("Undo")
+        app.buttons["Undo"].tap()
+        XCTAssertTrue(complete.waitForExistence(timeout: 4))
+    }
+
     func testCreateEditAndPersist() {
         let original = "Draft talk"
         create(original)
@@ -311,11 +328,10 @@ import XCTest
         let all = app.buttons["viewAllTasks"]
         XCTAssertTrue(all.waitForExistence(timeout: 8))
         all.tap()
-        app.segmentedControls.buttons["Completed"].tap()
+        app.buttons["completedTasks"].firstMatch.tap()
         let reopen = app.buttons["Reopen Review budget"]
         XCTAssertTrue(reopen.waitForExistence(timeout: 5))
         reopen.tap()
-        app.segmentedControls.buttons["Open"].tap()
         XCTAssertTrue(app.buttons["Complete Review budget"].waitForExistence(timeout: 5))
     }
 

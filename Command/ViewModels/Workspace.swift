@@ -194,6 +194,7 @@ struct WeeklyReport {
 
 enum Editor: Identifiable {
     case task(TaskItem? = nil, area: LifeArea? = nil, project: Project? = nil, inbox: InboxItem? = nil, date: Date? = nil)
+    case quick(TaskItem, TaskAction)
     case area(LifeArea? = nil)
     case project(Project? = nil, area: LifeArea? = nil, inbox: InboxItem? = nil, status: ProjectStatus = .active, suggestion: String = "")
     case goal(Goal? = nil, area: LifeArea)
@@ -204,6 +205,7 @@ enum Editor: Identifiable {
     var id: String {
         switch self {
         case .task: "task"
+        case .quick: "quick"
         case .area: "area"
         case .project: "project"
         case .goal: "goal"
@@ -226,6 +228,25 @@ enum Editor: Identifiable {
     var error: String?
     var now = Date()
     var feedback = 0
+
+    struct TaskUndo {
+        let id = UUID()
+        let message: String
+        let restore: (ModelContext) -> Void
+    }
+    var taskUndo: TaskUndo?
+
+    func undoTask() {
+        guard let action = taskUndo else { return }
+        action.restore(context)
+        if save() { feedback += 1 }
+    }
+
+    private func commitTask(_ message: String, restore: @escaping (ModelContext) -> Void) {
+        guard save() else { return }
+        feedback += 1
+        taskUndo = TaskUndo(message: message, restore: restore)
+    }
     private var converted = Set<UUID>()
 
     init(_ context: ModelContext) { self.context = context }
@@ -255,6 +276,7 @@ enum Editor: Identifiable {
             let edits = changedIDs()
             let progress = FirstStep.pendingProgress(context)
             try context.save()
+            taskUndo = nil
             if let progress { UserDefaults.standard.set(progress, forKey: FirstStep.key) }
             now = .now
             if !edits.isEmpty {
@@ -299,7 +321,13 @@ enum Editor: Identifiable {
         if task.completed == nil {
             let date = Date()
             task.completed = date
-            if let next = Recurrence.next(task, after: date) { context.insert(next) }
+            let next = Recurrence.next(task, after: date)
+            if let next { context.insert(next) }
+            commitTask("Task completed") { context in
+                task.completed = nil
+                if let next { context.delete(next) }
+            }
+            return
         } else {
             if let next = data.tasks.first(where: { $0.predecessor == task.id }) {
                 guard next.completed == nil else {
@@ -392,16 +420,31 @@ enum Editor: Identifiable {
     }
 
     func reschedule(_ task: TaskItem, to date: Date, plans: [DailyPlan]) {
-        task.planned = date
-        task.shelved = false
-        let destination = date.day
-        for plan in plans where plan.day != destination && plan.taskIDs.contains(task.id) {
-            plan.taskIDs.removeAll { $0 == task.id }
+        changeTask(task, message: "Task scheduled", plans: plans) {
+            task.planned = date
+            task.shelved = false
         }
-        if let plan = plans.first(where: { $0.day == destination }), !plan.taskIDs.contains(task.id) {
-            plan.taskIDs.append(task.id)
+    }
+
+    func changeTask(_ task: TaskItem, message: String, plans: [DailyPlan], apply: () -> Void) {
+        let old = (task.title, task.minutes, task.priority, task.due, task.planned, task.shelved)
+        let links = (task.area, task.project, task.goal)
+        let previous = plans.map { ($0, $0.taskIDs) }
+        apply()
+        if old.4 != task.planned || old.5 != task.shelved {
+            for plan in plans {
+                if plan.day == task.planned?.day && !task.shelved {
+                    if !plan.taskIDs.contains(task.id) { plan.taskIDs.append(task.id) }
+                } else if plan.taskIDs.contains(task.id) {
+                    plan.taskIDs.removeAll { $0 == task.id }
+                }
+            }
         }
-        save()
+        commitTask(message) { _ in
+            (task.title, task.minutes, task.priority, task.due, task.planned, task.shelved) = old
+            (task.area, task.project, task.goal) = links
+            for (plan, ids) in previous where plan.taskIDs != ids { plan.taskIDs = ids }
+        }
     }
 
     func delegate(_ task: TaskItem, to person: String) {
@@ -410,8 +453,9 @@ enum Editor: Identifiable {
     }
 
     func shelve(_ task: TaskItem) {
+        let previous = task.shelved
         task.shelved = true
-        save()
+        commitTask("Task archived") { _ in task.shelved = previous }
     }
 
     func toggleRoutineStep(_ routine: Routine, step: UUID, on day: Date, logs: [RoutineLog]) {

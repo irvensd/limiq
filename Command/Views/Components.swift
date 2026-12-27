@@ -192,6 +192,7 @@ struct TaskRow: View {
     @Environment(\.dynamicTypeSize) private var size
     let task: TaskItem
     var showArea = true
+    var select: ((TaskItem) -> Void)?
     @State private var confirm = false
 
     private var dueText: String {
@@ -216,7 +217,9 @@ struct TaskRow: View {
             .accessibilityLabel("\(done ? "Reopen" : "Complete") \(task.title)")
             .padding(.leading, -10)
 
-            Button { workspace.editor = .task(task) } label: {
+            Button {
+                if let select { select(task) } else { workspace.editor = .task(task) }
+            } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(task.title).font(.body.weight(.medium)).strikethrough(done)
@@ -242,15 +245,18 @@ struct TaskRow: View {
                             Text(Metrics.duration(task.minutes))
                         }
                         if task.cadence != .never { Image(systemName: "repeat").accessibilityLabel("Repeats") }
-                        if !task.steps.isEmpty && (task.due == nil || !showArea) {
+                        if !task.steps.isEmpty {
                             Text("\(task.steps.filter(\.done).count)/\(task.steps.count)").monospacedDigit()
                         }
+                    }
+                    .font(.caption.weight(.medium)).foregroundStyle(Color.commandSecondary)
+                    layout {
                         if let planned = task.planned, !done {
-                            Text("Planned \(planned.formatted(date: .omitted, time: .shortened))")
+                            Text("Planned \(planned.formatted(date: planned.day == data.now.day ? .omitted : .abbreviated, time: .shortened))")
                         }
                         if !done && task.due != nil {
-                            if !size.isAccessibilitySize { Spacer(minLength: 0) }
-                            Text(dueText).foregroundStyle(task.due! < data.now ? Color.red : .commandSecondary)
+                            if task.planned != nil && !size.isAccessibilitySize { Spacer(minLength: 0) }
+                            Text(dueText == "Overdue" ? dueText : "Due \(dueText)").foregroundStyle(task.due! < data.now ? Color.red : .commandSecondary)
                         }
                     }
                     .font(.caption.weight(.medium)).foregroundStyle(Color.commandSecondary)
@@ -262,11 +268,18 @@ struct TaskRow: View {
             .accessibilityLabel(task.title)
             .accessibilityValue([task.area?.name, done ? "Completed" : dueText, task.priority.name,
                                  Metrics.duration(task.minutes)].compactMap { $0 }.joined(separator: ", "))
+            Menu { actions } label: {
+                Image(systemName: "ellipsis").foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Actions for \(task.title)")
+            .padding(.trailing, -10)
         }
         .buttonStyle(.pressed)
+        .contextMenu { actions }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button("Delete", systemImage: "trash", role: .destructive) { confirm = true }
-            Button("Edit", systemImage: "pencil") { workspace.editor = .task(task) }.tint(.command)
+            move
+            if !done { schedule }
         }
         .swipeActions(edge: .leading) {
             Button(done ? "Reopen" : "Done", systemImage: done ? "arrow.uturn.left" : "checkmark") {
@@ -276,6 +289,28 @@ struct TaskRow: View {
         .confirmationDialog("Delete this task?", isPresented: $confirm) {
             Button("Delete task", role: .destructive) { workspace.remove(task) }
         }
+    }
+
+    private var move: some View {
+        Button("Move", systemImage: "folder") { workspace.editor = .quick(task, .move) }.tint(.gray)
+    }
+
+    private var schedule: some View {
+        Button("Schedule", systemImage: "calendar") { workspace.editor = .quick(task, .schedule) }.tint(.command)
+    }
+
+    @ViewBuilder private var actions: some View {
+        Button("Quick edit", systemImage: "pencil") { workspace.editor = .quick(task, .edit) }
+        if task.completed == nil { schedule }
+        move
+        if task.open {
+            Button("Start focus", systemImage: "timer") { workspace.editor = .focus(task) }
+        }
+        Button(task.completed == nil ? "Complete" : "Reopen", systemImage: "checkmark.circle") {
+            workspace.toggle(task, in: data)
+        }
+        if task.open { Button("Archive", systemImage: "archivebox") { workspace.shelve(task) } }
+        Button("Delete…", systemImage: "trash", role: .destructive) { confirm = true }
     }
 }
 
@@ -455,6 +490,160 @@ extension LifeArea {
         case "Finances": "Review monthly spending"
         case "Creative Lab": "Sketch a new concept"
         default: "My first \(name) project"
+        }
+    }
+}
+
+private struct TaskUndoBanner: ViewModifier {
+    @Environment(Workspace.self) private var workspace
+
+    func body(content: Content) -> some View {
+        content.safeAreaInset(edge: .bottom) {
+            if let action = workspace.taskUndo {
+                HStack {
+                    Image(systemName: "checkmark.circle")
+                    Text(action.message)
+                    Spacer()
+                    Button("Undo") { workspace.undoTask() }.bold().frame(minHeight: 44)
+                }
+                .font(.subheadline).padding(.horizontal).padding(.vertical, 4)
+                .foregroundStyle(Color(.systemBackground))
+                .background(Color.primary, in: RoundedRectangle(cornerRadius: 18))
+                .padding(.horizontal).padding(.bottom, 4)
+                .task(id: action.id) {
+                    do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                    if workspace.taskUndo?.id == action.id { workspace.taskUndo = nil }
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    func taskUndoBanner() -> some View { modifier(TaskUndoBanner()) }
+}
+
+enum TaskAction: String {
+    case edit = "Quick edit", schedule = "Schedule", move = "Move"
+}
+
+struct QuickTaskEditor: View {
+    @Environment(Workspace.self) private var workspace
+    @Environment(\.records) private var data
+    let task: TaskItem
+    let action: TaskAction
+    var inline = false
+    var finish: (() -> Void)?
+    @State private var title: String
+    @State private var minutes: Int
+    @State private var priority: Priority
+    @State private var planned: Date?
+    @State private var deadline: Date?
+    @State private var area: LifeArea?
+    @State private var project: Project?
+
+    init(task: TaskItem, action: TaskAction, inline: Bool = false, finish: (() -> Void)? = nil) {
+        self.task = task
+        self.action = action
+        self.inline = inline
+        self.finish = finish
+        _title = State(initialValue: task.title)
+        _minutes = State(initialValue: task.minutes)
+        _priority = State(initialValue: task.priority)
+        _planned = State(initialValue: task.planned ?? (action == .schedule ? Date.now.addingTimeInterval(3600) : nil))
+        _deadline = State(initialValue: task.due)
+        _area = State(initialValue: task.area)
+        _project = State(initialValue: task.project)
+    }
+
+    private func close() {
+        if let finish { finish() } else { workspace.editor = nil }
+    }
+
+    private func save() {
+        let message = action == .move ? "Task moved" : action == .schedule ? "Task scheduled" : "Task updated"
+        workspace.changeTask(task, message: message, plans: data.plans) {
+            if action == .move {
+                if task.area != area { task.goal = nil }
+                task.area = area
+                task.project = project
+            } else {
+                if planned != task.planned { task.shelved = false }
+                task.planned = planned
+                if action == .edit {
+                    task.title = title.trimmed
+                    task.minutes = minutes
+                    task.priority = priority
+                    task.due = deadline
+                }
+            }
+        }
+        if workspace.error == nil { close() }
+    }
+
+    @ViewBuilder private func dateRow(_ label: String, _ value: Binding<Date?>, removable: Bool = true) -> some View {
+        if let current = value.wrappedValue {
+            DatePicker(label, selection: Binding(get: { value.wrappedValue ?? current }, set: { value.wrappedValue = $0 }))
+            if removable {
+                Button("Remove \(label.lowercased())") { value.wrappedValue = nil }.font(.footnote)
+            }
+        } else {
+            Button("Set \(label.lowercased())", systemImage: "calendar.badge.plus") {
+                value.wrappedValue = data.now.addingTimeInterval(3600)
+            }
+        }
+    }
+
+    var body: some View {
+        Form {
+            if inline {
+                HStack {
+                    Button("Cancel") { close() }
+                    Spacer()
+                    Button("Save") { save() }.bold().disabled(title.trimmed.isEmpty)
+                }.buttonStyle(.borderless)
+            }
+            Section {
+                if action == .edit {
+                    TextField("Task title", text: $title, axis: .vertical).font(.title3.bold())
+                } else { Text(task.title).font(.headline) }
+                if let name = task.area?.name {
+                    Text([name, task.project?.title].compactMap { $0 }.joined(separator: " / ")).foregroundStyle(.secondary)
+                }
+            }
+            if action == .move {
+                Picker("Area", selection: $area) {
+                    Text("No area").tag(nil as LifeArea?)
+                    ForEach(data.activeAreas) { Text($0.name).tag(Optional($0)) }
+                }.onChange(of: area) { project = nil }
+                Picker("Project", selection: $project) {
+                    Text("No project").tag(nil as Project?)
+                    ForEach(data.projects.filter { $0.area == area && $0.status.schedulesWork }) {
+                        Text($0.title).tag(Optional($0))
+                    }
+                }
+                if task.goal != nil && area != task.area { Text("Moving areas removes the linked goal.") }
+            } else {
+                Section {
+                    dateRow("Planned time", $planned)
+                    if action == .edit {
+                        dateRow("Deadline", $deadline, removable: !task.notify && task.cadence == .never)
+                        Stepper("Duration · \(Metrics.duration(minutes))", value: $minutes, in: 5...720, step: 5)
+                        Picker("Priority", selection: $priority) {
+                            ForEach(Priority.allCases, id: \.self) { Text($0.name).tag($0) }
+                        }
+                    } else if let deadline { LabeledContent("Deadline", value: deadline.formatted()) }
+                } footer: { Text("Changing the plan keeps your deadline.") }
+                Button("Open full task") { finish?(); workspace.editor = .task(task) }
+            }
+        }
+        .navigationTitle(inline ? "" : action.rawValue)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !inline {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { close() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(title.trimmed.isEmpty) }
+            }
         }
     }
 }

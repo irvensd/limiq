@@ -24,7 +24,11 @@ struct TodayView: View {
     @State private var suggestionsOpen = true
     @State private var goals = true
     @State private var routinesOpen = true
+    #if DEBUG
+    @State private var showLibrary = AppLaunch.storeName.hasPrefix("UITest-") && ProcessInfo.processInfo.environment["COMMAND_TASKS"] == "1"
+    #else
     @State private var showLibrary = false
+    #endif
     @State private var showBriefing = false
     @State private var showCapacity = false
     @State private var showSearch = false
@@ -596,22 +600,177 @@ struct DayCapacityView: View {
 struct TaskLibrary: View {
     @Environment(\.records) private var data
     @Environment(Workspace.self) private var workspace
+    @Environment(\.usesVerticalToolbar) private var verticalBars
+    @Environment(\.dynamicTypeSize) private var size
     @State private var search = ""
-    @State private var filter = 0
+    @State private var searching = false
+    @FocusState private var searchFocused: Bool
+    @State private var selected: UUID?
+    @State private var editing: UUID?
+    @State private var expanded = false
+
+    private func matches(_ task: TaskItem) -> Bool {
+        search.isEmpty || task.title.localizedCaseInsensitiveContains(search)
+    }
+
     var body: some View {
-        let done = data.tasks.filter { $0.completed != nil }.sorted { $0.completed! > $1.completed! }
-        let tasks = (filter == 0 ? data.ordered : done).filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) }
-        List {
-            Picker("Show", selection: $filter) {
-                Text("Open").tag(0)
-                Text("Completed").tag(1)
-            }.pickerStyle(.segmented).listRowSeparator(.hidden)
-            if tasks.isEmpty { ContentUnavailableView("No tasks", systemImage: "checklist") }
-            ForEach(tasks) { TaskRow(task: $0) }
+        GeometryReader { bounds in
+            let wide = verticalBars && bounds.size.width >= 760 && !size.isAccessibilitySize
+            let groups = TaskGroups(data: data)
+            let current = groups.all.first { $0.id == selected && matches($0) } ?? groups.all.first(where: matches)
+            HStack(spacing: 0) {
+                List {
+                    if search.isEmpty {
+                        progress(groups)
+                            .listRowSeparator(.hidden)
+                    }
+                    if !groups.all.contains(where: matches) {
+                        ContentUnavailableView(search.isEmpty ? "No tasks yet" : "No matching tasks", systemImage: "checklist")
+                    }
+                    section("Today", tasks: groups.today, selection: wide ? current?.id : nil)
+                    Button("Add task", systemImage: "plus") { workspace.editor = .task() }
+                        .frame(minHeight: 44).foregroundStyle(Color.command)
+                    section("Tomorrow", tasks: groups.tomorrow, selection: wide ? current?.id : nil)
+                    section("Other tasks", tasks: groups.other, selection: wide ? current?.id : nil)
+                    let done = groups.done.filter(matches)
+                    if !done.isEmpty {
+                        DisclosureGroup(isExpanded: $expanded) {
+                            rows(done, selection: wide ? current?.id : nil)
+                        } label: {
+                            LabeledContent("Completed", value: done.count.formatted())
+                        }.accessibilityIdentifier("completedTasks")
+                    }
+                }
+                .listStyle(.plain)
+                .safeAreaInset(edge: .top) {
+                    if searching {
+                        TextField("Search tasks", text: $search)
+                            .textFieldStyle(.roundedBorder)
+                            .padding(.horizontal)
+                            .focused($searchFocused)
+                            .onAppear { searchFocused = true }
+                    }
+                }
+                .onChange(of: search) { if !search.isEmpty { expanded = true } }
+                .padding(.trailing, wide ? 18 : 0)
+                if wide {
+                    Divider()
+                    if let current {
+                        if editing == current.id {
+                            QuickTaskEditor(task: current, action: .edit, inline: true) { editing = nil }.id(current.id)
+                        } else { details(current).padding(.leading, 22) }
+                    } else {
+                        ContentUnavailableView("Select a task", systemImage: "checklist")
+                    }
+                }
+            }
         }
-        .listStyle(.plain).searchable(text: $search).commandScreen()
-        .navigationTitle("All tasks")
-        .toolbar { Button("New task", systemImage: "plus") { workspace.editor = .task() } }
+        .commandScreen()
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            Button(searching ? "Close search" : "Search tasks", systemImage: searching ? "xmark" : "magnifyingglass") {
+                searching.toggle()
+                if !searching { search = "" }
+            }
+            Button("New task", systemImage: "plus") { workspace.editor = .task() }
+        }
+    }
+
+    private func progress(_ groups: TaskGroups) -> some View {
+        let count = groups.finished + groups.today.count
+        return VStack(spacing: 14) {
+            LabeledContent {
+                if count > 0 { Text("\(groups.finished) of \(count) done").font(.subheadline) }
+            } label: { Text("My tasks").font(.largeTitle.bold()) }
+            if count > 0 {
+                if count <= 20 {
+                    HStack(spacing: 4) {
+                        ForEach(0..<count, id: \.self) { index in
+                            Capsule().fill(index < groups.finished ? Color.command : Color(.systemGray5))
+                        }
+                    }.frame(height: 4).accessibilityHidden(true)
+                } else { ProgressView(value: Double(groups.finished), total: Double(count)).tint(.command) }
+            }
+        }.padding(.vertical, 8)
+    }
+
+    @ViewBuilder private func section(_ name: String, tasks: [TaskItem], selection: UUID?) -> some View {
+        let visible = tasks.filter(matches)
+        if !visible.isEmpty {
+            LabeledContent {
+                let minutes = visible.reduce(0) {
+                    $0 + Ledger.remainingEstimate($1, sessions: data.sessions, on: name == "Tomorrow" ? data.now.day.days(1) : data.now, now: data.now)
+                }
+                Text("\(Metrics.duration(minutes)) left").font(.subheadline)
+            } label: { Text(name).font(.title3.bold()) }
+            .listRowSeparator(.hidden)
+            rows(visible, selection: selection)
+        }
+    }
+
+    private func rows(_ tasks: [TaskItem], selection: UUID?) -> some View {
+        ForEach(tasks) { task in
+            TaskRow(task: task, select: selection == nil ? nil : { item in
+                selected = item.id
+                editing = nil
+            })
+            .listRowBackground(selection == task.id ? Color.command.opacity(0.09) : Color.clear)
+        }
+    }
+
+    private func details(_ task: TaskItem) -> some View {
+        List {
+            Text("Task details").font(.subheadline).foregroundStyle(.secondary)
+            Button { workspace.editor = .task(task) } label: {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(task.title).font(.title.bold())
+                    Text([task.area?.name, task.project?.title].compactMap { $0 }.joined(separator: " / "))
+                        .foregroundStyle(.secondary)
+                }
+            }.buttonStyle(.plain)
+            LabeledContent("Planned", value: task.planned?.formatted() ?? "Unscheduled")
+            LabeledContent("Deadline", value: task.due?.formatted() ?? "None")
+            LabeledContent("Duration", value: Metrics.duration(task.minutes))
+            LabeledContent("Priority", value: task.priority.name)
+            if !task.notes.isEmpty {
+                Text("Notes").font(.headline)
+                Text(task.notes).foregroundStyle(.secondary)
+            }
+            Button("Quick edit", systemImage: "pencil") { selected = task.id; editing = task.id }
+            if task.open {
+                Button("Start focus", systemImage: "timer") { workspace.editor = .focus(task) }
+                    .buttonStyle(.borderedProminent).tint(.command)
+            } else if task.completed != nil {
+                Button("Reopen task") { workspace.toggle(task, in: data) }
+            }
+        }.listStyle(.plain)
+    }
+}
+
+struct TaskGroups {
+    let today, tomorrow, other, done: [TaskItem]
+    let finished: Int
+    var all: [TaskItem] { today + tomorrow + other + done }
+
+    init(data: Records) {
+        let start = data.now.day
+        let next = start.days(1)
+        let open = data.ordered
+        let committed = data.committed(on: start)
+        let ids = Set(committed.map(\.id))
+        let nextIDs = Set(data.committed(on: next).map(\.id))
+        func day(_ task: TaskItem) -> Date? {
+            if let planned = task.planned { return planned.day }
+            if ids.contains(task.id) { return start }
+            if nextIDs.contains(task.id) { return next }
+            return task.due?.day
+        }
+        let first = committed.filter { $0.open && day($0) == start }
+        today = first + open.filter { !ids.contains($0.id) && day($0) == start }
+        tomorrow = open.filter { day($0) == next }
+        other = open.filter { day($0) != start && day($0) != next }
+        done = data.tasks.filter { $0.completed != nil }.sorted { $0.completed! > $1.completed! }
+        finished = done.filter { $0.completed?.day == start }.count
     }
 }
 

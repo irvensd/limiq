@@ -583,13 +583,78 @@ final class PlanningTests: XCTestCase {
         let tomorrowPlan = DailyPlan(day: today.days(1))
         context.insert(todayPlan)
         context.insert(tomorrowPlan)
-        Workspace(context).reschedule(task, to: today.days(1).at(9), plans: [todayPlan, tomorrowPlan])
+        let workspace = Workspace(context)
+        let order = [UUID(), task.id, UUID()]
+        todayPlan.taskIDs = order
+        workspace.reschedule(task, to: today.days(1).at(9), plans: [todayPlan, tomorrowPlan])
         XCTAssertEqual(task.due, due)
         XCTAssertEqual(task.planned, today.days(1).at(9))
         XCTAssertFalse(todayPlan.taskIDs.contains(task.id))
         XCTAssertEqual(tomorrowPlan.taskIDs, [task.id])
         let committed = Ledger.committed(tasks: [task], plans: [todayPlan, tomorrowPlan], on: today.days(1))
         XCTAssertEqual(committed.map(\.id), [task.id])
+        let groups = TaskGroups(data: Records(tasks: [task], plans: [todayPlan, tomorrowPlan]))
+        XCTAssertTrue(groups.today.isEmpty)
+        XCTAssertEqual(groups.tomorrow.map(\.id), [task.id])
+        workspace.undoTask()
+        XCTAssertNil(task.planned)
+        XCTAssertEqual(task.due, due)
+        XCTAssertEqual(todayPlan.taskIDs, order)
+        XCTAssertTrue(tomorrowPlan.taskIDs.isEmpty)
+    }
+
+    @MainActor func testMoveAndQuickEditUndoRestoreTaskLinksAndFields() throws {
+        let schema = Schema([TaskItem.self, DailyPlan.self, LifeArea.self, Project.self, Goal.self])
+        let store = try ModelContainer(for: schema, configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+        let context = store.mainContext
+        let work = LifeArea("Studio", "pencil", 1, position: 0)
+        let task = TaskItem("Draft", area: work, due: now)
+        let project = Project("Launch", area: work)
+        let goal = Goal("Publish", area: work)
+        task.project = project
+        task.goal = goal
+        context.insert(task)
+        let workspace = Workspace(context)
+        workspace.changeTask(task, message: "Moved", plans: []) {
+            task.area = nil
+            task.project = nil
+            task.goal = nil
+        }
+        workspace.undoTask()
+        XCTAssertEqual(task.area, work)
+        XCTAssertEqual(task.project, project)
+        XCTAssertEqual(task.goal, goal)
+        workspace.changeTask(task, message: "Updated", plans: []) {
+            task.title = "Edited"
+            task.priority = .critical
+            task.minutes = 60
+            task.due = nil
+        }
+        workspace.undoTask()
+        XCTAssertEqual(task.title, "Draft")
+        XCTAssertEqual(task.priority, .normal)
+        XCTAssertEqual(task.minutes, 30)
+        XCTAssertEqual(task.due, now)
+        XCTAssertNil(workspace.taskUndo)
+    }
+
+    @MainActor func testCompletionUndoRemovesOnlyGeneratedOccurrence() throws {
+        let schema = Schema([TaskItem.self, DailyPlan.self, LifeArea.self, Project.self, Goal.self])
+        let store = try ModelContainer(for: schema, configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+        let context = store.mainContext
+        let task = TaskItem("Weekly", due: now)
+        task.cadence = .weekly
+        context.insert(task)
+        let workspace = Workspace(context)
+        workspace.toggle(task, in: Records(tasks: [task]))
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<TaskItem>()), 2)
+        workspace.undoTask()
+        XCTAssertNil(task.completed)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<TaskItem>()), 1)
+        workspace.shelve(task)
+        XCTAssertTrue(task.shelved)
+        workspace.undoTask()
+        XCTAssertTrue(task.open)
     }
 
     @MainActor func testDatedCaptureFilesTheOriginalTaskEvenAfterRelaunch() throws {

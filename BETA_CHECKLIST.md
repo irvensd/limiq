@@ -32,7 +32,7 @@ These were not run in the simulator:
 - Overlapping sleep stages do not inflate the sleep total. Two copies of one workout count once.
 - Revoke Health or Calendar access in Settings and confirm Limiqo leaves the related rows blank or shows the permission link.
 - Training: an imported workout can be matched to a program or kept separate, and the logged session still has only the sets you entered.
-- Leave the app and return. Calendar and Health refresh. Background delivery cannot be started on iPhone with this iOS SDK, so a closed app will not wake for a new health sample.
+- Leave the app and return. Calendar and Health refresh. Cold-launch with Health connected and verify a new sample updates while open. Disconnect during a refresh and verify readings stay cleared. Limiqo does not enable background delivery.
 
 ## Personal beta walkthrough
 

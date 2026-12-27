@@ -298,7 +298,7 @@ struct CommandTabs: View {
                            programs: programs, exercises: exercises, workouts: workouts, sets: sets, marks: marks,
                            sermons: sermons, scriptures: scriptures, outlines: outlines, research: research, deliveries: deliveries,
                            hubs: hubs, entries: entries, moments: moments, shares: shares,
-                           events: workspace.calendar.events, now: workspace.now))
+                           events: workspace.calendar.events, linkedTimes: workspace.calendar.linkedTimes, now: workspace.now))
         let alerts = data.alerts
         Group {
         if areas.isEmpty && !AppLaunch.onboardingComplete {
@@ -334,7 +334,8 @@ struct CommandTabs: View {
                     ProjectEditor(project: project, area: area, inbox: inbox, status: status, suggestion: suggestion)
                 case let .goal(goal, area): GoalEditor(goal: goal, area: area)
                 case let .block(block, day, title, protected, slot):
-                    BlockEditor(block: block, day: day, suggested: title, protected: protected, slot: slot)
+                    BlockEditor(block: block, day: day, suggested: title, protected: protected, slot: slot,
+                                linkedTime: block.flatMap { workspace.calendar.linkedTimes[$0.id] })
                 case let .inbox(item): InboxOrganizer(item: item)
                 case let .focus(task): FocusView(preferred: task)
                 case .settings: SettingsView()
@@ -372,14 +373,14 @@ struct CommandTabs: View {
             workspace.calendar.refresh(blocks: blockStamps)
             Task { await workspace.health.refresh() }
         }
-        .onChange(of: blocks.map(\.id)) { workspace.calendar.refresh(blocks: blockStamps) }
+        .onChange(of: blockStamps) { workspace.calendar.refresh(blocks: blockStamps) }
         .task(id: workspace.reminders.status == .authorized ? alerts : []) {
             await workspace.reminders.sync(alerts)
         }
     }
 
     private var blockStamps: [LocalBlockStamp] {
-        blocks.filter { $0.area?.archived != true }.map { LocalBlockStamp(title: $0.title, start: $0.start) }
+        blocks.filter { $0.area?.archived != true }.map { LocalBlockStamp(title: $0.title, start: $0.start, id: $0.id, end: $0.end) }
     }
 }
 

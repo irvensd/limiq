@@ -1177,7 +1177,7 @@ final class PlanningTests: XCTestCase {
         for access in [HealthAccess.unsupported, .notAsked, .asked] {
             XCTAssertFalse(access.detail.localizedLowercase.contains("granted"))
         }
-        XCTAssertFalse(HealthAccess.backgroundDeliveryAvailable)
+        XCTAssertFalse(HealthAccess.backgroundDeliveryEnabled)
         XCTAssertEqual(HealthAccess.backgroundNote, "Limiqo refreshes data from Apple Health when you open the app.")
         XCTAssertFalse(HealthAccess.backgroundNote.localizedLowercase.contains("sdk"))
         XCTAssertNil(HealthReading().todayLine)
@@ -1245,5 +1245,125 @@ final class PlanningTests: XCTestCase {
 
     private static var monday: Date {
         utc.date(from: DateComponents(timeZone: utc.timeZone, year: 2026, month: 1, day: 12))!
+    }
+}
+
+extension PlanningTests {
+    func testCalendarEditTargetsOnlyOriginalOccurrence() throws {
+        let first = sampleEvent("one", title: "Meeting", start: now, calendar: "work")
+        var third = sampleEvent("three", title: "Meeting", start: now.days(14), calendar: "work")
+        third.seriesID = first.seriesID
+        third.eventID = first.eventID
+        let original = try XCTUnwrap(CalendarBridge.visible(events: [third], blocks: [], busyCalendarIDs: [], exportedIDs: []).first)
+        XCTAssertEqual(try CalendarWrite.index(of: original, in: [first, third]), 1)
+        XCTAssertThrowsError(try CalendarWrite.index(of: original, in: [first]))
+        XCTAssertThrowsError(try CalendarWrite.index(of: original, in: [third, third]))
+        third.start = now.days(15)
+        XCTAssertThrowsError(try CalendarWrite.index(of: original, in: [third]))
+    }
+
+    func testMovedExportAndLocalDeletion() throws {
+        let block = ScheduleBlock("Meeting", start: now, end: now.addingTimeInterval(3600))
+        let stamp = LocalBlockStamp(title: block.title, start: now, id: block.id, end: block.end)
+        var moved = sampleEvent("moved", title: "Meeting", start: now.days(9), calendar: "work")
+        let time = try XCTUnwrap(CalendarBridge.linkedTime(stamp, originalStart: now, originalEnd: block.end,
+                                                          originalOccurrence: "old", event: moved))
+        let records = Records(blocks: [block], linkedTimes: [block.id: time])
+        XCTAssertTrue(records.agenda(now).isEmpty)
+        XCTAssertEqual(records.agenda(moved.start).map(\.start), [moved.start])
+        XCTAssertEqual(Records(blocks: [block]).schedule.first?.start, now)
+        XCTAssertEqual(CalendarBridge.visible(events: [moved], blocks: [], busyCalendarIDs: [], exportedIDs: []).count, 1)
+        moved.canceled = true
+        XCTAssertNil(CalendarBridge.linkedTime(stamp, originalStart: now, originalEnd: block.end,
+                                               originalOccurrence: "old", event: moved))
+    }
+
+    @MainActor func testExportValidationAndExplicitRecovery() throws {
+        let service = CalendarService()
+        let id = UUID()
+        for (title, end) in [("  ", now.days(1)), ("Block", now), ("Block", now.days(-1))] {
+            XCTAssertThrowsError(try service.export(title: title, start: now, end: end, calendarID: nil, blockID: id, confirmed: true)) {
+                XCTAssertEqual($0 as? CalendarWriteError, .invalid)
+            }
+        }
+        XCTAssertThrowsError(try service.export(title: "Block", start: now, end: now.days(1), calendarID: "test", blockID: id, confirmed: false)) {
+            XCTAssertEqual($0 as? CalendarWriteError, .unconfirmed)
+        }
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        IntegrationPrefs.rememberExport(block: id, occurrence: "old", eventID: "missing", defaults: defaults)
+        XCTAssertEqual(IntegrationPrefs.eventID(for: id, defaults: defaults), "missing")
+        IntegrationPrefs.unlink(id, defaults: defaults)
+        XCTAssertNil(IntegrationPrefs.eventID(for: id, defaults: defaults))
+    }
+
+    @MainActor func testDisconnectRejectsLateHealthReading() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = ControlledHealthSource()
+        let service = HealthService(source: source, defaults: defaults)
+        await service.connect()
+        XCTAssertEqual(service.reading.steps, 1234)
+        source.beforeReturn = { [weak service] in service?.disconnect() }
+        await service.refresh()
+        XCTAssertFalse(service.enabled)
+        XCTAssertEqual(service.reading, HealthReading())
+        XCTAssertEqual(source.stops, 1)
+        XCTAssertNil(source.observer)
+    }
+
+    @MainActor func testRestoredHealthSessionObservesOnceAndReconnects() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        await HealthService(source: ControlledHealthSource(), defaults: defaults).connect()
+        let source = ControlledHealthSource()
+        let restored = HealthService(source: source, defaults: defaults)
+        await restored.refresh()
+        await restored.refresh()
+        XCTAssertEqual(source.starts, 1)
+        XCTAssertEqual(source.requests, 0)
+        let stale = try XCTUnwrap(source.observer)
+        restored.disconnect()
+        await restored.refresh()
+        XCTAssertEqual(source.starts, 1)
+        await restored.connect()
+        XCTAssertEqual(source.starts, 2)
+        let count = source.reads
+        stale()
+        source.observer?()
+        for _ in 0..<20 where source.reads == count { await Task.yield() }
+        XCTAssertEqual(source.reads, count + 1)
+    }
+}
+
+private final class ControlledHealthSource: HealthReadingSource {
+    var access: HealthAccess = .notAsked
+    var problem: String?
+    var observer: (@Sendable () -> Void)?
+    var starts = 0, stops = 0, requests = 0, reads = 0
+    var beforeReturn: (@MainActor () -> Void)?
+
+    func requestAccess() async -> HealthAccess {
+        requests += 1
+        return .asked
+    }
+
+    func refresh(now: Date) async -> HealthReading {
+        reads += 1
+        await beforeReturn?()
+        return .sample(now: now)
+    }
+
+    func observe(_ onChange: @escaping @Sendable () -> Void) {
+        starts += 1
+        observer = onChange
+    }
+
+    func stopObserving() {
+        stops += 1
+        observer = nil
     }
 }

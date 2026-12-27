@@ -128,8 +128,10 @@ struct Commitment: Identifiable {
     var writable = false
     var busy = false
 
-    static func local(_ block: ScheduleBlock) -> Self {
-        Self(id: block.id.uuidString, title: block.title, start: block.start, end: block.end,
+    static func local(_ block: ScheduleBlock) -> Self { local(block, time: nil) }
+
+    static func local(_ block: ScheduleBlock, time: TimeWindow?) -> Self {
+        Self(id: block.id.uuidString, title: block.title, start: time?.start ?? block.start, end: time?.end ?? block.end,
              block: block, protected: block.protected)
     }
 

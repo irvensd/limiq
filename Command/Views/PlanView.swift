@@ -686,13 +686,13 @@ struct CalendarEventEditor: View {
             Button("Update the calendar event") { save() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This changes the event on its calendar.")
+            Text("Only this occurrence will change.")
         }
     }
 
     private func save() {
         do {
-            try workspace.calendar.update(identifier: event.externalID ?? "", title: title.trimmed, start: start, end: end, confirmed: true)
+            try workspace.calendar.update(original: event, title: title.trimmed, start: start, end: end, confirmed: true)
             dismiss()
         } catch {
             workspace.error = error.localizedDescription

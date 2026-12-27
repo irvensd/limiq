@@ -29,18 +29,41 @@ struct CalendarEventInput: Equatable {
 struct LocalBlockStamp: Equatable {
     var title: String
     var start: Date
+    var id: UUID?
+    var end: Date?
 }
 
 enum CalendarWrite {
+    static func valid(_ title: String, _ start: Date, _ end: Date) -> Bool {
+        !title.trimmed.isEmpty && end > start
+    }
+
+    static func index(of original: Commitment, in candidates: [CalendarEventInput]) throws -> Int {
+        guard original.writable, !original.busy, let id = original.externalID, !id.isEmpty else {
+            throw CalendarWriteError.readOnly
+        }
+        let matches = candidates.indices.filter {
+            let item = candidates[$0]
+            return item.eventID == id && item.occurrenceID == original.id &&
+                item.calendarID == original.calendarID && item.start == original.start &&
+                item.end == original.end && !item.canceled && item.writable &&
+                item.allDay == original.allDay && (item.title.trimmed.isEmpty ? "Busy" : item.title.trimmed) == original.title
+        }
+        guard matches.count == 1 else { throw CalendarWriteError.changed }
+        return matches[0]
+    }
+
     static func allowed(connected: Bool, denied: Bool, confirmed: Bool, writable: Bool) -> Bool {
         connected && !denied && confirmed && writable
     }
 }
 
 enum CalendarWriteError: LocalizedError {
-    case unavailable, readOnly, missing, unconfirmed
+    case unavailable, readOnly, missing, unconfirmed, invalid, changed
     var errorDescription: String? {
         switch self {
+        case .invalid: "Enter a title and choose an end time after the start."
+        case .changed: "The event changed or could not be identified. Reopen it before trying again."
         case .unavailable: "Calendar is not connected."
         case .readOnly: "That calendar cannot be changed."
         case .missing: "That event is no longer on the calendar."
@@ -50,6 +73,16 @@ enum CalendarWriteError: LocalizedError {
 }
 
 enum CalendarBridge {
+    // Preserve independent local edits. Older links stored the original start in the occurrence key.
+    static func linkedTime(_ block: LocalBlockStamp, originalStart: Date?, originalEnd: Date?,
+                           originalOccurrence: String, event: CalendarEventInput) -> TimeWindow? {
+        let unchanged = originalStart.map { $0 == block.start } ??
+            originalOccurrence.hasSuffix("-\(block.start.timeIntervalSince1970)")
+        let aligned = block.start == event.start && block.end == event.end
+        guard !event.canceled, !event.allDay, aligned || (unchanged && (originalEnd == nil || originalEnd == block.end)) else { return nil }
+        return TimeWindow(start: event.start, end: event.end)
+    }
+
     static func commitments(readable: Bool, events: [CalendarEventInput], blocks: [LocalBlockStamp], busyCalendarIDs: Set<String>, exportedIDs: Set<String>) -> [Commitment] {
         guard readable else { return [] }
         return visible(events: events, blocks: blocks, busyCalendarIDs: busyCalendarIDs, exportedIDs: exportedIDs)
@@ -92,7 +125,7 @@ enum CalendarBridge {
             guard !title.isEmpty else { return true }
             return !stamps.contains {
                 !$0.title.trimmed.isEmpty &&
-                abs($0.start.timeIntervalSince(event.start)) < 60 &&
+                ($0.end == nil || $0.end == event.end) && abs($0.start.timeIntervalSince(event.start)) < 60 &&
                 $0.title.trimmed.lowercased() == title.lowercased()
             }
         }
@@ -103,7 +136,7 @@ enum CalendarBridge {
         guard !title.isEmpty else { return false }
         return blocks.contains {
             !$0.title.trimmed.isEmpty &&
-            abs($0.start.timeIntervalSince(event.start)) < 60 &&
+            ($0.end == nil || $0.end == event.end) && abs($0.start.timeIntervalSince(event.start)) < 60 &&
             $0.title.trimmed.lowercased() == title.lowercased()
         }
     }
@@ -203,8 +236,8 @@ struct HealthReading: Equatable {
 enum HealthAccess: Equatable {
     case unsupported, notAsked, asked
 
-    /// HealthKit background delivery is not exposed to iPhone apps in this SDK. The phone copy does not mention that.
-    static let backgroundDeliveryAvailable = false
+    /// Limiqo currently refreshes in the foreground.
+    static let backgroundDeliveryEnabled = false
     static let backgroundNote = "Limiqo refreshes data from Apple Health when you open the app."
 
     var detail: String {
@@ -344,6 +377,8 @@ private struct ExportRecord: Codable, Equatable {
     var block: String
     var occurrence: String
     var event: String
+    var start: Date?
+    var end: Date?
 }
 
 private struct MatchRecord: Codable, Equatable {
@@ -382,10 +417,17 @@ enum IntegrationPrefs {
         return (try? JSONDecoder().decode([ExportRecord].self, from: data)) ?? []
     }
 
-    static func rememberExport(block: UUID, occurrence: String, eventID: String, defaults: UserDefaults = .standard, store: String = AppLaunch.storeName) {
+    static func rememberExport(block: UUID, occurrence: String, eventID: String, start: Date? = nil, end: Date? = nil, defaults: UserDefaults = .standard, store: String = AppLaunch.storeName) {
         var records = exports(defaults: defaults, store: store).filter { $0.block != block.uuidString }
-        records.append(ExportRecord(block: block.uuidString, occurrence: occurrence, event: eventID))
+        records.append(ExportRecord(block: block.uuidString, occurrence: occurrence, event: eventID, start: start, end: end))
         if let data = try? JSONEncoder().encode(records) {
+            defaults.set(data, forKey: key("calendarExports", store))
+        }
+    }
+
+    static func unlink(_ id: UUID, defaults: UserDefaults = .standard, store: String = AppLaunch.storeName) {
+        let remaining = exports(defaults: defaults, store: store).filter { $0.block != id.uuidString }
+        if let data = try? JSONEncoder().encode(remaining) {
             defaults.set(data, forKey: key("calendarExports", store))
         }
     }
@@ -438,6 +480,8 @@ enum IntegrationPrefs {
 
 @MainActor @Observable final class CalendarService {
     private let store = EKEventStore()
+    private(set) var linkedTimes: [UUID: TimeWindow] = [:]
+    private(set) var missingLinks: Set<UUID> = []
     private var blockStamps: [LocalBlockStamp] = []
     private(set) var events: [Commitment] = []
     private(set) var denied = false
@@ -486,10 +530,17 @@ enum IntegrationPrefs {
         refresh()
     }
 
+    func unlink(_ id: UUID) {
+        IntegrationPrefs.unlink(id)
+        refresh()
+    }
+
     func isExported(_ block: UUID) -> Bool { IntegrationPrefs.eventID(for: block) != nil }
 
     func refresh(blocks: [LocalBlockStamp]? = nil) {
         if let blocks { blockStamps = blocks }
+        linkedTimes = [:]
+        missingLinks = []
         lastRefresh = Date()
         let status = EKEventStore.authorizationStatus(for: .event)
         denied = status == .denied || status == .restricted || status == .writeOnly
@@ -506,6 +557,22 @@ enum IntegrationPrefs {
         }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         usingSample = false
         let chosen = available.filter { isIncluded($0.calendarIdentifier) }
+        // Resolve links independently of the two visible weeks, including moves across weeks.
+        var hidden = Set<String>()
+        let exports = Dictionary(IntegrationPrefs.exports().map { ($0.block, $0) }, uniquingKeysWith: { _, last in last })
+        for stamp in blockStamps {
+            guard let id = stamp.id, let link = exports[id.uuidString] else { continue }
+            guard let event = linkedEvent(link.event) else {
+                missingLinks.insert(id)
+                continue
+            }
+            let input = Self.input(event)
+            if let time = CalendarBridge.linkedTime(stamp, originalStart: link.start, originalEnd: link.end,
+                                                    originalOccurrence: link.occurrence, event: input) {
+                linkedTimes[id] = time
+                hidden.insert(input.occurrenceID)
+            }
+        }
         // Keep the switches available, but never query EventKit with an empty filter.
         guard !chosen.isEmpty else {
             events = []
@@ -515,66 +582,86 @@ enum IntegrationPrefs {
         let weeks = Set([Date.now.week.start, selectedDay.week.start])
         let inputs = weeks.flatMap { start -> [CalendarEventInput] in
             let predicate = store.predicateForEvents(withStart: start, end: start.days(7), calendars: chosen)
-            return store.events(matching: predicate).map { event in
-                CalendarEventInput(
-                    occurrenceID: "\(event.calendarItemIdentifier)-\(event.startDate.timeIntervalSince1970)",
-                    seriesID: event.calendarItemIdentifier,
-                    eventID: event.eventIdentifier ?? "",
-                    calendarID: event.calendar.calendarIdentifier,
-                    title: event.title ?? "",
-                    start: event.startDate,
-                    end: event.endDate,
-                    allDay: event.isAllDay,
-                    canceled: event.status == .canceled,
-                    writable: event.calendar.allowsContentModifications,
-                    colorHex: CalendarBridge.hex(event.calendar.cgColor)
-                )
-            }
+            return store.events(matching: predicate).map(Self.input)
         }
-        events = CalendarBridge.visible(events: inputs, blocks: blockStamps, busyCalendarIDs: IntegrationPrefs.busyIDs(), exportedIDs: IntegrationPrefs.exportedIDs())
+        let effective = blockStamps.map { stamp in
+            guard let id = stamp.id, let time = linkedTimes[id] else { return stamp }
+            return LocalBlockStamp(title: stamp.title, start: time.start, id: id, end: time.end)
+        }
+        events = CalendarBridge.visible(events: inputs, blocks: effective, busyCalendarIDs: IntegrationPrefs.busyIDs(), exportedIDs: hidden)
         applyPreview()
     }
 
-    func export(title: String, start: Date, end: Date, calendarID: String, blockID: UUID, confirmed: Bool) throws {
-        guard CalendarWrite.allowed(connected: enabled && !usingSample, denied: denied, confirmed: confirmed, writable: true) else {
+    private static func input(_ event: EKEvent) -> CalendarEventInput {
+        CalendarEventInput(occurrenceID: "\(event.calendarItemIdentifier)-\(event.startDate.timeIntervalSince1970)",
+                           seriesID: event.calendarItemIdentifier, eventID: event.eventIdentifier ?? "",
+                           calendarID: event.calendar.calendarIdentifier, title: event.title ?? "",
+                           start: event.startDate, end: event.endDate, allDay: event.isAllDay,
+                           canceled: event.status == .canceled, writable: event.calendar.allowsContentModifications,
+                           colorHex: CalendarBridge.hex(event.calendar.cgColor))
+    }
+
+    // Block exports create single events. Never use a series lookup to edit an occurrence.
+    private func linkedEvent(_ id: String) -> EKEvent? {
+        guard !id.isEmpty, let event = store.event(withIdentifier: id),
+              !event.hasRecurrenceRules, !event.isDetached, !event.isAllDay,
+              event.status != .canceled else { return nil }
+        return event
+    }
+
+    private func validate(_ title: String, _ start: Date, _ end: Date, _ confirmed: Bool) throws {
+        guard CalendarWrite.valid(title, start, end) else { throw CalendarWriteError.invalid }
+        guard CalendarWrite.allowed(connected: enabled && !usingSample, denied: denied, confirmed: confirmed, writable: true),
+              EKEventStore.authorizationStatus(for: .event) == .fullAccess else {
             throw confirmed ? CalendarWriteError.unavailable : CalendarWriteError.unconfirmed
         }
-        if let existing = IntegrationPrefs.eventID(for: blockID), !existing.isEmpty {
-            do {
-                try update(identifier: existing, title: title, start: start, end: end, blockID: blockID, confirmed: true)
-                return
-            } catch CalendarWriteError.missing { }
+    }
+
+    func export(title: String, start: Date, end: Date, calendarID: String?, blockID: UUID, confirmed: Bool) throws {
+        try validate(title, start, end, confirmed)
+        if let existing = IntegrationPrefs.eventID(for: blockID) {
+            guard calendarID == nil, let event = linkedEvent(existing) else { throw CalendarWriteError.missing }
+            try write(event, title, start, end, blockID)
+            return
         }
+        guard let calendarID else { throw CalendarWriteError.missing }
         guard let calendar = store.calendar(withIdentifier: calendarID), calendar.allowsContentModifications else {
             throw CalendarWriteError.readOnly
         }
         let event = EKEvent(eventStore: store)
         event.calendar = calendar
-        event.title = title
-        event.startDate = start
-        event.endDate = end
-        try store.save(event, span: .thisEvent, commit: true)
-        remember(blockID, event)
-        refresh()
+        try write(event, title, start, end, blockID)
     }
 
-    func update(identifier: String, title: String, start: Date, end: Date, blockID: UUID? = nil, confirmed: Bool) throws {
-        guard CalendarWrite.allowed(connected: enabled && !usingSample, denied: denied, confirmed: confirmed, writable: true) else {
-            throw confirmed ? CalendarWriteError.unavailable : CalendarWriteError.unconfirmed
-        }
-        guard let event = store.event(withIdentifier: identifier) else { throw CalendarWriteError.missing }
+    func update(original: Commitment, title: String, start: Date, end: Date, confirmed: Bool) throws {
+        try validate(title, start, end, confirmed)
+        guard let id = original.calendarID, isIncluded(id), !IntegrationPrefs.busyIDs().contains(id),
+              let calendar = store.calendar(withIdentifier: id) else { throw CalendarWriteError.unavailable }
+        let predicate = store.predicateForEvents(withStart: original.start, end: original.start.addingTimeInterval(1), calendars: [calendar])
+        let candidates = store.events(matching: predicate)
+        let index = try CalendarWrite.index(of: original, in: candidates.map(Self.input))
+        try write(candidates[index], title, start, end, nil)
+    }
+
+    private func write(_ event: EKEvent, _ title: String, _ start: Date, _ end: Date, _ blockID: UUID?) throws {
         guard event.calendar.allowsContentModifications else { throw CalendarWriteError.readOnly }
         event.title = title
         event.startDate = start
         event.endDate = end
-        try store.save(event, span: .thisEvent, commit: true)
+        do {
+            try store.save(event, span: .thisEvent, commit: true)
+        } catch {
+            store.reset()
+            refresh()
+            throw error
+        }
         if let blockID { remember(blockID, event) }
         refresh()
     }
 
     private func remember(_ blockID: UUID, _ event: EKEvent) {
         let occurrence = "\(event.calendarItemIdentifier)-\(event.startDate.timeIntervalSince1970)"
-        IntegrationPrefs.rememberExport(block: blockID, occurrence: occurrence, eventID: event.eventIdentifier ?? "")
+        IntegrationPrefs.rememberExport(block: blockID, occurrence: occurrence, eventID: event.eventIdentifier ?? "", start: event.startDate, end: event.endDate)
     }
 
     private func applyPreview() {
@@ -599,7 +686,7 @@ enum IntegrationPrefs {
         if isIncluded("preview-home") {
             inputs.append(CalendarEventInput(occurrenceID: "preview-dinner", seriesID: "preview-dinner-series", eventID: "preview-dinner-event", calendarID: "preview-home", title: "Home dinner", start: dinner, end: dinner.addingTimeInterval(3600), allDay: false, canceled: false, writable: false, colorHex: "#33AA55"))
         }
-        events = CalendarBridge.visible(events: inputs, blocks: blockStamps, busyCalendarIDs: IntegrationPrefs.busyIDs(), exportedIDs: IntegrationPrefs.exportedIDs())
+        events = CalendarBridge.visible(events: inputs, blocks: blockStamps, busyCalendarIDs: IntegrationPrefs.busyIDs(), exportedIDs: [])
         lastRefresh = Date()
     }
 }
@@ -610,6 +697,7 @@ protocol HealthReadingSource: AnyObject {
     func requestAccess() async -> HealthAccess
     func refresh(now: Date) async -> HealthReading
     func observe(_ onChange: @escaping @Sendable () -> Void)
+    func stopObserving()
 }
 
 extension HealthReadingSource {
@@ -658,6 +746,11 @@ final class HealthKitSource: HealthReadingSource {
         )
     }
 
+    func stopObserving() {
+        for query in observers { store.stop(query) }
+        observers.removeAll()
+    }
+
     func observe(_ onChange: @escaping @Sendable () -> Void) {
         guard observers.isEmpty, HKHealthStore.isHealthDataAvailable() else { return }
         for type in Self.observerTypes {
@@ -681,11 +774,7 @@ final class HealthKitSource: HealthReadingSource {
     }
 
     private static var observerTypes: [HKSampleType] {
-        var types: [HKSampleType] = []
-        if let steps = HKQuantityType.quantityType(forIdentifier: .stepCount) { types.append(steps) }
-        if let sleep = HKCategoryType.categoryType(forIdentifier: .sleepAnalysis) { types.append(sleep) }
-        types.append(HKWorkoutType.workoutType())
-        return types
+        readTypes.compactMap { $0 as? HKSampleType }
     }
 
     private static let quantityIDs: [HKQuantityTypeIdentifier] = [
@@ -780,28 +869,33 @@ final class HealthKitSource: HealthReadingSource {
 }
 
 @MainActor @Observable final class HealthService {
+    private let defaults: UserDefaults
     private let source: any HealthReadingSource
+    private var session = UUID()
+    private var request = UUID()
+    private var observing = false
     private(set) var access: HealthAccess
     private(set) var reading = HealthReading()
     private(set) var problem: String?
     private(set) var usingSample = false
     private(set) var revision = 0
-    var enabled: Bool {
-        didSet { UserDefaults.standard.set(enabled, forKey: "healthEnabled.\(AppLaunch.storeName)") }
+    private(set) var enabled: Bool {
+        didSet { defaults.set(enabled, forKey: "healthEnabled.\(AppLaunch.storeName)") }
     }
 
-    init(source: (any HealthReadingSource)? = nil) {
+    init(source: (any HealthReadingSource)? = nil, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         let resolved = source ?? HealthKitSource()
         self.source = resolved
         let hardware = resolved.access
         if hardware == .unsupported {
             access = .unsupported
-        } else if UserDefaults.standard.bool(forKey: "healthAsked.\(AppLaunch.storeName)") {
+        } else if defaults.bool(forKey: "healthAsked.\(AppLaunch.storeName)") {
             access = .asked
         } else {
             access = .notAsked
         }
-        enabled = UserDefaults.standard.bool(forKey: "healthEnabled.\(AppLaunch.storeName)")
+        enabled = defaults.bool(forKey: "healthEnabled.\(AppLaunch.storeName)")
         if ProcessInfo.processInfo.environment["COMMAND_HEALTH_SAMPLE"] == "1" { applySample() }
     }
 
@@ -810,35 +904,54 @@ final class HealthKitSource: HealthReadingSource {
             applySample()
             return
         }
-        access = await source.requestAccess()
+        let current = session
+        let result = await source.requestAccess()
+        guard current == session else { return }
+        access = result
         problem = source.problem
         if access == .asked {
             enabled = true
-            UserDefaults.standard.set(true, forKey: "healthAsked.\(AppLaunch.storeName)")
-            source.observe { [weak self] in
-                Task { @MainActor in await self?.refresh() }
-            }
+            defaults.set(true, forKey: "healthAsked.\(AppLaunch.storeName)")
         }
         await refresh()
     }
 
     func refresh() async {
+        guard enabled else { return }
         if ProcessInfo.processInfo.environment["COMMAND_HEALTH_SAMPLE"] == "1" {
             applySample()
             return
         }
         usingSample = false
-        guard enabled, access != .unsupported else {
+        guard access != .unsupported else {
             reading = HealthReading()
             return
         }
+        let current = session
+        if !observing {
+            observing = true
+            source.observe { [weak self] in
+                Task { @MainActor in
+                    guard let self, self.session == current, self.enabled else { return }
+                    await self.refresh()
+                }
+            }
+        }
+        let token = UUID()
+        request = token
         var next = await source.refresh(now: .now)
+        guard enabled, session == current, request == token else { return }
         next.workouts = HealthMath.deduped(next.workouts)
         reading = next
     }
 
     func disconnect() {
+        session = UUID()
         enabled = false
+        observing = false
+        source.stopObserving()
+        problem = nil
+        usingSample = false
         reading = HealthReading()
         revision += 1
     }

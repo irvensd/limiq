@@ -27,6 +27,7 @@ struct Records {
     var moments: [EntryMomentRecord] = []
     var shares: [FolderShare] = []
     var events: [Commitment] = []
+    var linkedTimes: [UUID: TimeWindow] = [:]
     var now = Date()
 
     var activeAreas: [LifeArea] { areas.filter { !$0.archived } }
@@ -35,8 +36,8 @@ struct Records {
     var deadlines: [TaskItem] { tasks.filter { $0.open && $0.due != nil }.sorted { $0.due! < $1.due! } }
     var running: FocusSession? { sessions.first { $0.start <= now && $0.end > now } }
     var schedule: [Commitment] {
-        let local = blocks.filter { $0.area?.archived != true }.map(Commitment.local)
-        let stamps = local.map { LocalBlockStamp(title: $0.title, start: $0.start) }
+        let local = blocks.filter { $0.area?.archived != true }.map { Commitment.local($0, time: linkedTimes[$0.id]) }
+        let stamps = local.map { LocalBlockStamp(title: $0.title, start: $0.start, end: $0.end) }
         return (local + CalendarBridge.withoutMatchingBlocks(events, stamps: stamps)).sorted { $0.start < $1.start }
     }
     func agenda(_ day: Date) -> [Commitment] {
@@ -272,8 +273,11 @@ enum Editor: Identifiable {
     }
 
     func remove(_ item: any PersistentModel, close: Bool = false) {
+        let blockID = (item as? ScheduleBlock)?.id
         context.delete(item)
-        save(close: close)
+        if save(close: close), let blockID {
+            IntegrationPrefs.unlink(blockID)
+        }
     }
 
     func discard(_ entry: CustomEntry, moments: [EntryMomentRecord]) {

@@ -7,6 +7,10 @@ import XCTest
     override func setUp() async throws {
         continueAfterFailure = false
         app.launchEnvironment["COMMAND_UI_STORE"] = UUID().uuidString
+        if name.contains("testIntegrationConfirmation") {
+            app.launchEnvironment["COMMAND_CALENDAR_SAMPLE"] = "1"
+            app.launchEnvironment["COMMAND_HEALTH_SAMPLE"] = "1"
+        }
         if name.contains("FirstSteps") || name.contains("StarterPages") {
             app.launchEnvironment["COMMAND_FIRST_DAY"] = name.contains("Complete") ? "busy" : "empty"
             app.launchArguments += ["-displayName", "Irvens"]
@@ -858,6 +862,23 @@ import XCTest
         relaunch()
         XCTAssertTrue(app.staticTexts["Rent"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["Also today"].exists)
+    }
+
+    func testIntegrationConfirmation() {
+        let plan = app.tabBars.buttons["Plan"]
+        XCTAssertTrue(plan.waitForExistence(timeout: 45))
+        snapshot("Today with samples")
+        plan.tap()
+        let meeting = app.staticTexts["Preview meeting"].firstMatch
+        XCTAssertTrue(meeting.waitForExistence(timeout: 12))
+        snapshot("Calendar in Plan")
+        meeting.tap()
+        let update = app.buttons["Update"].firstMatch
+        XCTAssertTrue(update.waitForExistence(timeout: 10))
+        update.tap()
+        XCTAssertTrue(app.buttons["Update the calendar event"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Only this occurrence will change."].exists)
+        snapshot("Confirm one occurrence")
     }
 
     func testCalendarHideAllPersistsUntilOneIsEnabled() {

@@ -45,6 +45,13 @@ struct CommandApp: App {
                 AppLaunch.onboardingComplete = true
             }
             #if DEBUG
+            if testID != nil, areaCount == 0, ProcessInfo.processInfo.environment["COMMAND_LATE_RUN"] == "1" {
+                let run = TrainingProgram("Running")
+                run.weekdays = 127
+                run.startMinutes = 17 * 60 + 55
+                store.mainContext.insert(run)
+                try store.mainContext.save()
+            }
             if testID != nil, areaCount == 0, let mode = ProcessInfo.processInfo.environment["COMMAND_FIRST_DAY"] {
                 let context = store.mainContext
                 let areas = try context.fetch(FetchDescriptor<LifeArea>())

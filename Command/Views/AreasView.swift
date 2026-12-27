@@ -1476,7 +1476,7 @@ struct TrainingHome: View {
         let link = workspace.health.decision(workout, programs: data.programs)
         return VStack(alignment: .leading, spacing: 4) {
             Text(workout.title)
-            Text("\(workout.source) · \(Metrics.duration(max(1, Int(workout.end.timeIntervalSince(workout.start) / 60))))")
+            Text("\(workout.start.formatted(.dateTime.month().day().hour().minute())) · \(workout.source) · \(Metrics.duration(max(1, Int(workout.end.timeIntervalSince(workout.start) / 60))))")
                 .font(.footnote).foregroundStyle(.secondary)
             switch link {
             case .linked(let id):

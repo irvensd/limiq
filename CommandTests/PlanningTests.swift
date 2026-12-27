@@ -1340,6 +1340,13 @@ extension PlanningTests {
 }
 
 private final class ControlledHealthSource: HealthReadingSource {
+    var archive: [ImportedWorkout]? = []
+    var requestedWeek: DateInterval?
+    func workouts(from start: Date, to end: Date) async -> [ImportedWorkout]? {
+        requestedWeek = DateInterval(start: start, end: end)
+        await beforeReturn?()
+        return archive
+    }
     var access: HealthAccess = .notAsked
     var problem: String?
     var observer: (@Sendable () -> Void)?
@@ -1365,5 +1372,89 @@ private final class ControlledHealthSource: HealthReadingSource {
     func stopObserving() {
         stops += 1
         observer = nil
+    }
+}
+
+extension PlanningTests {
+    @MainActor func testWorkoutMatchBothSidesOfStartAndDeletedProgram() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let service = HealthService(source: ControlledHealthSource(), defaults: defaults)
+        let program = TrainingProgram("Morning run")
+        program.weekdays = 127
+        program.startMinutes = 9 * 60
+        let nine = now.day.at(9)
+        var run = ImportedWorkout(id: "run", title: "Run", source: "Watch", start: nine, end: nine.days(1))
+        for minutes in [-181, -180, -5, 0, 5, 180, 181] {
+            run.start = nine.addingTimeInterval(Double(minutes * 60))
+            XCTAssertEqual(service.decision(run, programs: [program]), abs(minutes) <= 180 ? .planned(program.id) : .separate)
+        }
+        program.startMinutes = 23 * 60
+        run.start = now.day.days(1).at(1)
+        XCTAssertEqual(service.decision(run, programs: [program]), .planned(program.id))
+        service.confirm(run, program: program.id)
+        XCTAssertEqual(service.decision(run, programs: []), .separate)
+        XCTAssertEqual(service.decision(run, programs: [program]), .linked(program.id))
+        service.keepSeparate(run)
+        XCTAssertEqual(service.decision(run, programs: [program]), .separate)
+    }
+
+    func testOvernightClipsStagesExcludesNapsAndNextNight() {
+        let day = now.day
+        let window = HealthMath.overnightWindow(now: day.at(22))
+        XCTAssertEqual(window.start, day.days(-1).at(18))
+        XCTAssertEqual(window.end, day.at(12))
+        let samples = [
+            HealthInterval(start: day.days(-1).at(17), end: day.days(-1).at(19)),
+            HealthInterval(start: day.days(-1).at(22), end: day.at(3)),
+            HealthInterval(start: day.at(1), end: day.at(4)),
+            HealthInterval(start: day.at(4, 30), end: day.at(7)),
+            HealthInterval(start: day.at(10), end: day.at(11)),
+            HealthInterval(start: day.at(21), end: day.days(1).at(6))
+        ]
+        XCTAssertEqual(HealthMath.sleepMinutes(samples, overnight: window), 510)
+        XCTAssertEqual(HealthMath.sleepMinutes(samples, overnight: HealthMath.overnightWindow(now: day.at(2))), 240)
+        XCTAssertEqual(HealthMath.sleepMinutes([HealthInterval(start: day.at(10), end: day.at(14))], overnight: window), 120)
+        XCTAssertNil(HealthMath.sleepMinutes([HealthInterval(start: day.at(10), end: day.at(9))], overnight: window))
+    }
+
+    func testSleepUsesElapsedTimeAcrossDST() throws {
+        let iso = ISO8601DateFormatter()
+        for (from, to, minutes) in [("2026-03-08T00:00:00-05:00", "2026-03-08T08:00:00-04:00", 420.0),
+                                     ("2026-11-01T00:00:00-04:00", "2026-11-01T08:00:00-05:00", 540.0)] {
+            let interval = HealthInterval(start: try XCTUnwrap(iso.date(from: from)), end: try XCTUnwrap(iso.date(from: to)))
+            XCTAssertEqual(HealthMath.sleepMinutes([interval], overnight: DateInterval(start: interval.start, end: interval.end)), minutes)
+        }
+    }
+
+    @MainActor func testHistoricalWeekBoundariesFailureAndDisconnect() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let source = ControlledHealthSource()
+        let service = HealthService(source: source, defaults: defaults)
+        await service.connect()
+        let week = now.days(-140).week
+        let first = ImportedWorkout(id: "one", title: "Running", source: "Watch", start: week.start, end: week.start.addingTimeInterval(1800))
+        var next = first
+        next.id = "next"
+        next.start = week.end
+        next.end = week.end.addingTimeInterval(1800)
+        source.archive = [first, next, first]
+        let result = await service.history(in: week)
+        XCTAssertEqual(source.requestedWeek, week)
+        XCTAssertEqual(result, [first])
+        XCTAssertEqual(service.reading.workouts.first?.id, "sample-run")
+        source.archive = []
+        let empty = await service.history(in: week)
+        XCTAssertEqual(empty, [])
+        source.archive = nil
+        let failed = await service.history(in: week)
+        XCTAssertNil(failed)
+        source.archive = [first]
+        source.beforeReturn = { [weak service] in service?.disconnect() }
+        let stale = await service.history(in: week)
+        XCTAssertNil(stale)
     }
 }

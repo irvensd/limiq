@@ -185,6 +185,7 @@ struct HealthReading: Equatable {
     var heartRateVariability: Double?
     var weight: Double?
     var workouts: [ImportedWorkout] = []
+    var workoutReadFailed = false
     var refreshed: Date?
 
     static func sample(now: Date = .now) -> HealthReading {
@@ -194,7 +195,11 @@ struct HealthReading: Equatable {
             distance: 2400,
             energy: 180,
             exerciseMinutes: 22,
-            sleepMinutes: nil,
+            sleepMinutes: HealthMath.sleepMinutes([
+                HealthInterval(start: now.day.days(-1).at(23), end: now.day.at(4)),
+                HealthInterval(start: now.day.at(3), end: now.day.at(6, 30)),
+                HealthInterval(start: now.day.at(14), end: now.day.at(15))
+            ], overnight: HealthMath.overnightWindow(now: now.day.at(16))),
             heartRate: 72,
             restingHeartRate: nil,
             heartRateVariability: nil,
@@ -216,7 +221,7 @@ struct HealthReading: Equatable {
         }
         if let energy { add("energy", "Active energy", "\(Int(energy.rounded())) kcal") }
         if let exerciseMinutes { add("exercise", "Exercise", Metrics.duration(Int(exerciseMinutes.rounded()))) }
-        if let sleepMinutes { add("sleep", "Sleep", Metrics.duration(Int(sleepMinutes.rounded()))) }
+        if let sleepMinutes { add("sleep", "Overnight sleep", Metrics.duration(Int(sleepMinutes.rounded()))) }
         if let heartRate { add("heart", "Heart rate", "\(Int(heartRate.rounded())) bpm") }
         if let restingHeartRate { add("resting", "Resting heart rate", "\(Int(restingHeartRate.rounded())) bpm") }
         if let heartRateVariability { add("hrv", "Heart rate variability", "\(Int(heartRateVariability.rounded())) ms") }
@@ -262,23 +267,31 @@ enum HealthMath {
         }
     }
 
-    static func sleepMinutes(_ samples: [HealthInterval]) -> Double? {
-        let pieces = samples
-            .map { DateInterval(start: $0.start, end: $0.end) }
-            .filter { $0.duration > 0 }
-            .sorted { $0.start < $1.start }
-        guard var current = pieces.first else { return nil }
-        var total: TimeInterval = 0
+    static func overnightWindow(now: Date) -> DateInterval {
+        DateInterval(start: now.day.days(-1).at(18), end: min(now, now.day.at(12)))
+    }
+
+    // An extended break separates a nap from the main overnight session.
+    // Shorter awake gaps keep a session together without adding sleeping time.
+    static func sleepMinutes(_ samples: [HealthInterval], overnight: DateInterval? = nil) -> Double? {
+        let pieces = samples.compactMap { sample -> DateInterval? in
+            let start = max(sample.start, overnight?.start ?? sample.start)
+            let end = min(sample.end, overnight?.end ?? sample.end)
+            return start < end ? DateInterval(start: start, end: end) : nil
+        }.sorted { $0.start < $1.start }
+        guard let first = pieces.first else { return nil }
+        var end = first.end
+        var duration = first.duration
+        var longest = duration
         for piece in pieces.dropFirst() {
-            if piece.start <= current.end {
-                if piece.end > current.end { current.end = piece.end }
-            } else {
-                total += current.duration
-                current = piece
+            if overnight != nil && piece.start.timeIntervalSince(end) >= 90 * 60 {
+                duration = 0
             }
+            duration += max(0, piece.end.timeIntervalSince(max(end, piece.start)))
+            end = max(end, piece.end)
+            longest = max(longest, duration)
         }
-        total += current.duration
-        return total / 60
+        return longest / 60
     }
 
     static func deduped(_ workouts: [ImportedWorkout]) -> [ImportedWorkout] {
@@ -312,11 +325,12 @@ enum WorkoutLink: Equatable {
 }
 
 enum WorkoutMatch {
+    static let window: TimeInterval = 3 * 3600
+
     static func decide(_ workout: ImportedWorkout, planned: [PlannedSession], confirmed: [String: UUID], separate: Set<String>, known: Set<String>) -> WorkoutLink {
         if known.contains(workout.id) { return .duplicate }
         if let program = confirmed[workout.id] { return .linked(program) }
         if separate.contains(workout.id) { return .separate }
-        let window: TimeInterval = 3 * 3600
         let candidates = planned.filter {
             namesMatch($0.name, workout.title) && abs($0.start.timeIntervalSince(workout.start)) <= window
         }
@@ -696,6 +710,7 @@ protocol HealthReadingSource: AnyObject {
     var problem: String? { get }
     func requestAccess() async -> HealthAccess
     func refresh(now: Date) async -> HealthReading
+    func workouts(from start: Date, to end: Date) async -> [ImportedWorkout]?
     func observe(_ onChange: @escaping @Sendable () -> Void)
     func stopObserving()
 }
@@ -736,13 +751,14 @@ final class HealthKitSource: HealthReadingSource {
         async let resting = latest(.restingHeartRate, HKUnit.count().unitDivided(by: .minute()), from: week, to: tomorrow)
         async let variability = latest(.heartRateVariabilitySDNN, .secondUnit(with: .milli), from: week, to: tomorrow)
         async let weight = latest(.bodyMass, .gramUnit(with: .kilo), from: week, to: tomorrow)
-        async let sleep = sleepMinutes(from: day.days(-1).at(18), to: tomorrow)
+        let night = HealthMath.overnightWindow(now: now)
+        async let sleep = sleepMinutes(from: night.start, to: night.end)
         async let workouts = workouts(from: day.days(-14), to: tomorrow)
         return await HealthReading(
             steps: steps, distance: distance, energy: energy, exerciseMinutes: exercise,
             sleepMinutes: sleep, heartRate: heart, restingHeartRate: resting,
             heartRateVariability: variability, weight: weight,
-            workouts: HealthMath.deduped(workouts), refreshed: Date()
+            workouts: HealthMath.deduped(workouts ?? []), workoutReadFailed: workouts == nil, refreshed: Date()
         )
     }
 
@@ -822,16 +838,16 @@ final class HealthKitSource: HealthReadingSource {
             guard let kind = Self.sleepKind(sample.value), HealthMath.counts(kind) else { return nil }
             return HealthInterval(start: sample.startDate, end: sample.endDate)
         }
-        return HealthMath.sleepMinutes(asleep)
+        return HealthMath.sleepMinutes(asleep, overnight: DateInterval(start: start, end: end))
     }
 
-    private func workouts(from start: Date, to end: Date) async -> [ImportedWorkout] {
+    func workouts(from start: Date, to end: Date) async -> [ImportedWorkout]? {
         let descriptor = HKSampleQueryDescriptor(
             predicates: [HKSamplePredicate.workout(Self.range(start, end, strictStart: true))],
             sortDescriptors: [SortDescriptor(\.startDate, order: .reverse)],
             limit: nil
         )
-        guard let samples = try? await descriptor.result(for: store) else { return [] }
+        guard let samples = try? await descriptor.result(for: store) else { return nil }
         return samples.map {
             ImportedWorkout(id: $0.uuid.uuidString, title: Self.activityName($0.workoutActivityType),
                             source: $0.sourceRevision.source.name, start: $0.startDate, end: $0.endDate)
@@ -956,21 +972,36 @@ final class HealthKitSource: HealthReadingSource {
         revision += 1
     }
 
+    func history(in week: DateInterval) async -> [ImportedWorkout]? {
+        guard enabled, access != .unsupported || usingSample else { return nil }
+        let current = session
+        let result: [ImportedWorkout]?
+        if usingSample {
+            result = HealthReading.sample(now: Date.now.days(-28)).workouts
+        } else {
+            result = await source.workouts(from: week.start, to: week.end)
+        }
+        guard current == session, enabled, !Task.isCancelled, let result else { return nil }
+        return HealthMath.deduped(result.filter { week.includes($0.start) })
+    }
+
     func decision(_ workout: ImportedWorkout, programs: [TrainingProgram]) -> WorkoutLink {
         let planned = programs.compactMap { program -> PlannedSession? in
-            guard let start = TrainingPlan.nextStart(program, after: workout.start.addingTimeInterval(-1)) else { return nil }
+            guard let start = TrainingPlan.nextStart(program, after: workout.start.addingTimeInterval(-WorkoutMatch.window - 1)) else { return nil }
             return PlannedSession(id: program.id, name: program.name, start: start)
         }
-        return WorkoutMatch.decide(workout, planned: planned, confirmed: IntegrationPrefs.confirmed(), separate: IntegrationPrefs.separate(), known: [])
+        return WorkoutMatch.decide(workout, planned: planned, confirmed: IntegrationPrefs.confirmed(defaults: defaults).filter { pair in
+            programs.contains { $0.id == pair.value }
+        }, separate: IntegrationPrefs.separate(defaults: defaults), known: [])
     }
 
     func confirm(_ workout: ImportedWorkout, program: UUID) {
-        IntegrationPrefs.confirm(workout: workout.id, program: program)
+        IntegrationPrefs.confirm(workout: workout.id, program: program, defaults: defaults)
         revision += 1
     }
 
     func keepSeparate(_ workout: ImportedWorkout) {
-        IntegrationPrefs.keepSeparate(workout: workout.id)
+        IntegrationPrefs.keepSeparate(workout: workout.id, defaults: defaults)
         revision += 1
     }
 

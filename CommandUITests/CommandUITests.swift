@@ -7,6 +7,14 @@ import XCTest
     override func setUp() async throws {
         continueAfterFailure = false
         app.launchEnvironment["COMMAND_UI_STORE"] = UUID().uuidString
+        if name.contains("testHealthLateRun") {
+            app.launchEnvironment["COMMAND_LATE_RUN"] = "1"
+            app.launchEnvironment["COMMAND_HEALTH_SAMPLE"] = "1"
+        }
+        if name.contains("testHealthWeeklyHistory") {
+            app.launchEnvironment["COMMAND_STARTER_TAB"] = "4"
+            app.launchEnvironment["COMMAND_HEALTH_SAMPLE"] = "1"
+        }
         if name.contains("testIntegrationConfirmation") {
             app.launchEnvironment["COMMAND_CALENDAR_SAMPLE"] = "1"
             app.launchEnvironment["COMMAND_HEALTH_SAMPLE"] = "1"
@@ -862,6 +870,43 @@ import XCTest
         relaunch()
         XCTAssertTrue(app.staticTexts["Rent"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["Also today"].exists)
+    }
+
+    func testHealthLateRunAndSleep() {
+        XCTAssertTrue(app.buttons["todayMore"].waitForExistence(timeout: 30))
+        openSettings()
+        app.buttons["integrations"].tap()
+        let sleep = app.descendants(matching: .any)["health.sleep"].firstMatch
+        XCTAssertTrue(sleep.waitForExistence(timeout: 10))
+        if !sleep.isHittable { app.swipeUp() }
+        snapshot("Overnight sleep")
+        app.navigationBars["Integrations"].buttons.firstMatch.tap()
+        app.buttons["Done"].tap()
+        app.tabBars.buttons["Workspace"].tap()
+        let training = app.buttons["openModule training"]
+        XCTAssertTrue(training.waitForExistence(timeout: 10))
+        training.tap()
+        let match = app.buttons["match sample-run"]
+        XCTAssertTrue(match.waitForExistence(timeout: 10))
+        snapshot("Five minutes late")
+        match.tap()
+        app.buttons["Match to Running"].tap()
+        XCTAssertTrue(app.staticTexts["Matched to Running"].waitForExistence(timeout: 8))
+        snapshot("Matched workout")
+    }
+
+    func testHealthWeeklyHistory() {
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Apple Health workouts")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 45))
+        snapshot("Health this week")
+        for _ in 0..<4 { app.buttons["Previous week"].tap() }
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["No activity recorded"].exists)
+        snapshot("Health four weeks ago")
+        app.buttons["Next week"].tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 8))
+        app.buttons["This week"].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
     }
 
     func testIntegrationConfirmation() {

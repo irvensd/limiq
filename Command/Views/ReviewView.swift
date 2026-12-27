@@ -9,14 +9,46 @@ struct ReviewView: View {
     @State private var offset = 0
     @State private var selectedDay: Int?
 
+    private struct HistoryKey: Equatable {
+        let week: DateInterval
+        let enabled: Bool
+        let refreshed: Date?
+        let revision: Int
+        let retry: Int
+    }
+    @State private var loaded: HistoryKey?
+    @State private var history: [ImportedWorkout]?
+    @State private var retry = 0
+
+    private var key: HistoryKey {
+        let health = workspace.health
+        return HistoryKey(week: data.now.days(offset * 7).week, enabled: health.enabled,
+                          refreshed: health.reading.refreshed, revision: health.revision, retry: retry)
+    }
+
+    private var imported: [ImportedWorkout] {
+        guard key.enabled else { return [] }
+        if offset == 0 { return workspace.health.reading.workouts }
+        return loaded == key ? history ?? [] : []
+    }
+
+    private var loading: Bool { key.enabled && offset < 0 && loaded != key }
+    private var failed: Bool {
+        key.enabled && (offset == 0 ? workspace.health.reading.workoutReadFailed : loaded == key && history == nil)
+    }
+
+    private func hasActivity(_ report: WeeklyReport, _ week: DateInterval) -> Bool {
+        report.hasReviewActivity || imported.contains { week.includes($0.start) } ||
+            data.workouts.contains { week.includes($0.start) } || loading || failed
+    }
+
     var body: some View {
         let week = data.now.days(offset * 7).week
         let report = WeeklyReport(data, week: week)
         Group {
-            if firstSteps >= 0 && !dismissedStarter && offset == 0 && !report.hasReviewActivity &&
+            if firstSteps >= 0 && !dismissedStarter && offset == 0 && !hasActivity(report, week) &&
                 report.unfinished.isEmpty && report.overdue.isEmpty && report.neglectedGoals.isEmpty &&
                 data.programs.isEmpty && !data.workouts.contains(where: { week.includes($0.start) }) &&
-                !workspace.health.reading.workouts.contains(where: { week.includes($0.start) }) &&
                 !data.deliveries.contains(where: { week.includes($0.date) }) &&
                 ModuleStore.load().pinned.isEmpty && data.running == nil {
                 StarterPage(title: "Review", heading: "What you’ll see", hint: "Your weekly summary updates as you go.",
@@ -54,6 +86,15 @@ struct ReviewView: View {
             } else {
                 standard(report, week: week)
             }
+        }
+        .task(id: key) { [key] in
+            history = nil
+            loaded = nil
+            guard key.enabled, offset < 0 else { return }
+            let result = await workspace.health.history(in: key.week)
+            guard !Task.isCancelled, key == self.key else { return }
+            history = result
+            loaded = key
         }
         .onChange(of: offset) { selectedDay = nil }
         .commandScreen()
@@ -95,9 +136,9 @@ struct ReviewView: View {
             } header: { Text("What did I accomplish?").font(CommandDesign.sectionTitle).foregroundStyle(Color(uiColor: .label)) }
             let hasTime = report.planned > 0 || report.scheduled > 0 || report.actual > 0
             let weekWorkouts = data.workouts.filter { week.includes($0.start) }
-            let activity = ActivityMath.summarize(programs: data.programs.map(\.weekdays), logged: data.workouts.map(\.start), imported: workspace.health.reading.workouts, interval: week)
+            let activity = ActivityMath.summarize(programs: offset == 0 ? data.programs.map(\.weekdays) : [], logged: data.workouts.map(\.start), imported: imported, interval: week)
             let delivered = data.deliveries.filter { week.includes($0.date) }
-            if hasTime || !report.allocation.isEmpty || activity.planned > 0 || !weekWorkouts.isEmpty || activity.imported > 0 || !delivered.isEmpty {
+            if loading || failed || hasTime || !report.allocation.isEmpty || activity.planned > 0 || !weekWorkouts.isEmpty || activity.imported > 0 || !delivered.isEmpty {
                 Section {
                     if !report.allocation.isEmpty {
 
@@ -156,7 +197,7 @@ struct ReviewView: View {
 
     @ViewBuilder private func activityRows(_ week: DateInterval) -> some View {
         let weekWorkouts = data.workouts.filter { week.includes($0.start) }
-        let activity = ActivityMath.summarize(programs: data.programs.map(\.weekdays), logged: data.workouts.map(\.start), imported: workspace.health.reading.workouts, interval: week)
+        let activity = ActivityMath.summarize(programs: offset == 0 ? data.programs.map(\.weekdays) : [], logged: data.workouts.map(\.start), imported: imported, interval: week)
         let delivered = data.deliveries.filter { week.includes($0.date) }
         if activity.planned > 0 {
             LabeledContent("Planned workouts", value: "\(activity.planned)")
@@ -164,6 +205,14 @@ struct ReviewView: View {
         if !weekWorkouts.isEmpty {
             LabeledContent("Logged workouts", value: "\(weekWorkouts.count)")
             LabeledContent("Training volume", value: TrainingPlan.volume(data.sets.filter { set in weekWorkouts.contains { $0.id == set.sessionID } }).formatted(.number.precision(.fractionLength(0))))
+        }
+        if loading {
+            ProgressView("Loading Apple Health workouts…")
+        } else if failed {
+            Button("Retry Apple Health workouts") {
+                if offset == 0 { Task { await workspace.health.refresh() } }
+                else { retry += 1 }
+            }
         }
         if activity.imported > 0 {
             LabeledContent("Apple Health workouts", value: "\(activity.imported)")
@@ -194,7 +243,7 @@ struct ReviewView: View {
     private func duoReview(_ report: WeeklyReport, week: DateInterval) -> some View {
         let priorWeek = week.start.days(-7).week
         let prior = WeeklyReport(data, week: priorWeek)
-        let empty = !report.hasReviewActivity
+        let empty = !hasActivity(report, week)
         return GeometryReader { proxy in
             let split = proxy.size.width >= 760 && !textSize.isAccessibilitySize
             HStack(spacing: 0) {
@@ -211,6 +260,11 @@ struct ReviewView: View {
                                 shortcuts
                             } else if !split && !prior.hasReviewActivity {
                                 shortcuts
+                            }
+                        } else if !report.hasReviewActivity && imported.contains(where: { week.includes($0.start) }) {
+                            Text("Training").font(.title2.weight(.medium))
+                            ForEach(imported.filter { week.includes($0.start) }) { workout in
+                                LabeledContent(workout.title, value: workout.start.formatted(.dateTime.weekday().hour().minute()))
                             }
                         } else {
                             metrics(report, week: week, comparison: prior.completed.count, expanded: split)
@@ -312,10 +366,10 @@ struct ReviewView: View {
     }
 
     @ViewBuilder private func details(_ report: WeeklyReport, week: DateInterval, prior: WeeklyReport, split: Bool) -> some View {
-        if split && !report.hasReviewActivity && !prior.hasReviewActivity {
+        if split && !hasActivity(report, week) && !prior.hasReviewActivity {
             shortcuts
         }
-        if !report.hasReviewActivity && prior.hasReviewActivity {
+        if !hasActivity(report, week) && prior.hasReviewActivity {
             let previous = week.start.days(-7).week
             LabeledContent(offset == 0 ? "Last week" : "Previous week", value: range(previous)).font(.headline)
             metrics(prior, week: previous, comparison: nil, expanded: split)

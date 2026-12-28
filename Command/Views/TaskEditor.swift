@@ -140,6 +140,10 @@ struct TaskEditor: View {
         item.project = project
         item.goal = goal
         item.priority = priority
+        if item.minutes != minutes || item.planned != (hasPlan ? planned : nil) {
+            item.continuationStart = nil
+            item.continuationMinutes = nil
+        }
         item.minutes = minutes
         item.due = scheduled ? date : nil
         item.planned = hasPlan ? planned : nil

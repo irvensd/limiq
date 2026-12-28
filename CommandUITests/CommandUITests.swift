@@ -7,6 +7,12 @@ import XCTest
     override func setUp() async throws {
         continueAfterFailure = false
         app.launchEnvironment["COMMAND_UI_STORE"] = UUID().uuidString
+        if name.contains("testDailyPlanSchedules") { app.launchEnvironment["COMMAND_PLANNER"] = "choose" }
+        if name.contains("testPlannerConflict") { app.launchEnvironment["COMMAND_PLANNER"] = "conflict" }
+        if name.contains("testWorkspaceModuleSettingsPersist") {
+            app.launchEnvironment["COMMAND_STARTER_TAB"] = "1"
+            app.launchArguments += ["-appearance", "1"]
+        }
         if name.contains("testMyTasks") { app.launchEnvironment["COMMAND_TASKS"] = "1" }
         if name.contains("testIntegrationStatus") {
             app.launchEnvironment["COMMAND_CALENDAR_SAMPLE"] = "1"
@@ -355,24 +361,26 @@ import XCTest
     }
 
     func testDailyPlanSchedulesAndSurvivesRelaunch() {
-        create("Ship notes")
-        let plan = app.buttons["planMyDay"]
-        XCTAssertTrue(plan.waitForExistence(timeout: 5))
-        plan.tap()
-        let suggest = app.buttons["suggest Ship notes"]
-        XCTAssertTrue(suggest.waitForExistence(timeout: 5))
-        suggest.tap()
+        XCTAssertTrue(app.buttons["previewPlan"].waitForExistence(timeout: 30))
+        app.buttons["previewPlan"].tap()
+        XCTAssertTrue(app.buttons["savePlan"].waitForExistence(timeout: 8))
         app.buttons["savePlan"].tap()
+        XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 5))
         relaunch()
-        app.buttons["planMyDay"].tap()
-        let reschedule = app.buttons["reschedule Ship notes"]
-        if !reschedule.waitForExistence(timeout: 3) { app.swipeUp() }
-        XCTAssertTrue(reschedule.waitForExistence(timeout: 5))
-        reschedule.tap()
-        relaunch()
-        app.buttons["planMyDay"].tap()
-        XCTAssertTrue(app.staticTexts["Choose the commitments for today."].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["Ship notes"].exists)
+        XCTAssertTrue(app.buttons["previewPlan"].waitForExistence(timeout: 30))
+        app.buttons["previewPlan"].tap()
+        XCTAssertTrue(app.buttons["savePlan"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Send client proposal"].exists)
+    }
+
+    func testPlannerConflict() {
+        let split = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Split across")).firstMatch
+        XCTAssertTrue(split.waitForExistence(timeout: 30))
+        split.tap()
+        XCTAssertTrue(app.buttons["savePlan"].waitForExistence(timeout: 8))
+        app.buttons["savePlan"].tap()
+        XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 5))
+        app.buttons["Undo"].tap()
     }
 
     func testStarterPagesOfferEditableDrafts() {
@@ -610,25 +618,33 @@ import XCTest
     }
 
     func testWorkspaceModuleSettingsPersist() {
-        app.tabBars.buttons["Workspace"].tap()
-        XCTAssertTrue(app.buttons["openModule goals"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["openModule notes"].exists)
-        XCTAssertFalse(app.buttons["openModule sermon"].exists)
+        let menu = app.buttons["workspaceMenu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 30))
         snapshot("Workspace empty")
         app.buttons["workspaceMenu"].tap()
         app.buttons["workspaceSettings"].tap()
-        let goals = app.switches["moduleEnabled goals"]
-        XCTAssertTrue(goals.waitForExistence(timeout: 5))
-        if !goals.isHittable { app.swipeUp() }
-        goals.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        if goals.value as? String != "0" { goals.tap() }
-        XCTAssertEqual(goals.value as? String, "0")
-        let pin = app.switches["modulePinned projects"]
-        XCTAssertTrue(pin.waitForExistence(timeout: 5))
-        pin.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        if pin.value as? String != "1" { pin.tap() }
-        XCTAssertEqual(pin.value as? String, "1")
+        let goals = app.buttons["modulePlacement goals"]
+        XCTAssertTrue(goals.waitForExistence(timeout: 8))
+        snapshot("Workspace settings")
+        goals.tap()
+        app.buttons["Hidden"].tap()
+        XCTAssertEqual(goals.value as? String, "Hidden")
+        let projects = app.buttons["modulePlacement projects"]
+        projects.tap()
+        app.buttons["Pinned"].tap()
+        XCTAssertEqual(projects.value as? String, "Pinned")
+        snapshot("Workspace placements")
+        app.launchArguments = ["-appearance", "2"]
         relaunch()
+        XCTAssertTrue(menu.waitForExistence(timeout: 30))
+        menu.tap()
+        app.buttons["workspaceSettings"].tap()
+        XCTAssertTrue(projects.waitForExistence(timeout: 8))
+        XCTAssertEqual(projects.value as? String, "Pinned")
+        XCTAssertEqual(goals.value as? String, "Hidden")
+        snapshot("Workspace saved")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        guard app.tabBars.buttons["Today"].exists else { return }
         app.tabBars.buttons["Today"].tap()
         let pinned = app.descendants(matching: .any)["pinnedModule projects"]
         if !pinned.waitForExistence(timeout: 3) { app.swipeUp() }

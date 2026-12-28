@@ -1551,3 +1551,87 @@ extension PlanningTests {
         XCTAssertEqual(service.status, "Not connected")
     }
 }
+
+extension PlanningTests {
+    @MainActor func testDraftUsesFreeIntervalsAndUndoesSplitWithoutDuplicatingTasks() throws {
+        let schema = Schema([TaskItem.self, DailyPlan.self, LifeArea.self, Project.self, Goal.self])
+        let store = try ModelContainer(for: schema, configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+        let context = store.mainContext
+        let day = Date.now.day
+        let task = TaskItem("Write", due: day.days(2).at(16))
+        task.minutes = 30
+        context.insert(task)
+        let availability = AvailabilityPlan.legacy(workStart: 9, workEnd: 11, protectStart: 10, protectEnd: 11)
+        let data = Records(tasks: [task], events: [
+            Commitment(id: "meeting", title: "Call", start: day.at(9,15), end: day.at(9,45))
+        ], now: day.at(9))
+        let first = DayDraft(data, tasks: [task], availability: availability)
+        XCTAssertEqual(first.available, 30)
+        XCTAssertEqual(first.conflicts.map(\.id), [task.id])
+        let split = DayDraft(data, tasks: [task], choices: [task.id: .split], availability: availability)
+        XCTAssertEqual(split.slots.map(\.time.start), [day.at(9), day.days(1).at(9)])
+        XCTAssertNil(task.planned)
+        let workspace = Workspace(context)
+        workspace.applyDraft(split, tasks: [task], data: data)
+        XCTAssertEqual(task.planned, day.at(9))
+        XCTAssertEqual(task.estimate(on: day), 15)
+        XCTAssertEqual(task.estimate(on: day.days(1)), 15)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<TaskItem>()), 1)
+        XCTAssertEqual(task.due, day.days(2).at(16))
+        workspace.undoTask()
+        XCTAssertNil(task.planned)
+        XCTAssertNil(task.continuationStart)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<DailyPlan>()), 0)
+    }
+
+    func testDayDraftHonorsPinsAndTomorrowReservations() {
+        let day = Date.now.day
+        let a = TaskItem("A")
+        let b = TaskItem("B")
+        let c = TaskItem("C")
+        c.planned = day.days(1).at(9)
+        let data = Records(tasks: [a,b,c], now: day.at(9))
+        let hours = AvailabilityPlan.legacy(workStart: 9, workEnd: 10, protectStart: 0, protectEnd: 0)
+        let plan = DayDraft(data, tasks: [a,b], pins: [b.id: day.at(9)], availability: hours)
+        XCTAssertEqual(plan.slots.map(\.task.id), [b.id, a.id])
+        XCTAssertEqual(plan.spare, 0)
+        let moved = DayDraft(data, tasks: [a,b], choices: [b.id: .tomorrow], availability: hours)
+        XCTAssertEqual(moved.slots.last?.time.start, day.days(1).at(9,30))
+        let keep = DayDraft(data, tasks: [a,b], choices: [b.id: .keep], availability: hours)
+        XCTAssertEqual(keep.untimed.map(\.id), [b.id])
+        XCTAssertEqual(keep.spare, 30)
+    }
+}
+
+extension PlanningTests {
+    @MainActor func testRemovingPinnedTaskFreesTimeOnlyInDraftUntilSave() throws {
+        let schema = Schema([TaskItem.self, DailyPlan.self, LifeArea.self, Project.self, Goal.self])
+        let store = try ModelContainer(for: schema, configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+        let context = store.mainContext
+        let day = Date.now.day
+        let original = TaskItem("Original")
+        original.planned = day.at(9)
+        let replacement = TaskItem("Replacement")
+        replacement.minutes = 60
+        let daily = DailyPlan(day: day)
+        daily.taskIDs = [original.id]
+        context.insert(daily)
+        context.insert(original)
+        context.insert(replacement)
+        let data = Records(tasks: [original, replacement], plans: [daily], now: day.at(9))
+        let hours = AvailabilityPlan.legacy(workStart: 9, workEnd: 10, protectStart: 0, protectEnd: 0)
+        let blocked = DayDraft(data, tasks: [replacement], availability: hours)
+        XCTAssertEqual(blocked.conflicts.map(\.id), [replacement.id])
+        let plan = DayDraft(data, tasks: [replacement], removed: [original.id], availability: hours)
+        XCTAssertEqual(plan.slots.first?.time.start, day.at(9))
+        XCTAssertEqual(original.planned, day.at(9))
+        let workspace = Workspace(context)
+        workspace.applyDraft(plan, tasks: [replacement], data: data)
+        XCTAssertNil(original.planned)
+        XCTAssertEqual(daily.taskIDs, [replacement.id])
+        workspace.undoTask()
+        XCTAssertEqual(original.planned, day.at(9))
+        XCTAssertNil(replacement.planned)
+        XCTAssertEqual(daily.taskIDs, [original.id])
+    }
+}

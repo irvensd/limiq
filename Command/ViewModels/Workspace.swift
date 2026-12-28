@@ -405,6 +405,54 @@ enum Editor: Identifiable {
         return true
     }
 
+    func applyDraft(_ draft: DayDraft, tasks: [TaskItem], data: Records) {
+        guard draft.conflicts.isEmpty, draft.day == data.now.day else { return }
+        let before = data.plans.map { ($0, $0.taskIDs) }
+        let selected = Set(tasks.map(\.id))
+        let removed = data.tasks.filter { $0.open && draft.removed.contains($0.id) && !selected.contains($0.id) }
+        let affected = tasks + removed
+        let estimates = affected.map { ($0, $0.minutes) }
+        let original = affected.map { ($0, $0.planned, $0.planOrder, $0.continuationStart, $0.continuationMinutes) }
+        var created = [DailyPlan]()
+        for (index, item) in affected.enumerated() {
+            let slots = draft.slots.filter { $0.task.id == item.id }
+            if item.continuationStart?.day == draft.day, let remaining = item.continuationMinutes {
+                item.minutes = remaining
+            }
+            item.planned = slots.first?.time.start
+            item.planOrder = index
+            item.continuationStart = slots.dropFirst().first?.time.start
+            item.continuationMinutes = slots.dropFirst().first?.time.minutes
+        }
+        for plan in data.plans where plan.day >= draft.day {
+            plan.taskIDs.removeAll { id in affected.contains { $0.id == id } }
+        }
+        for day in [draft.day, draft.day.days(1)] {
+            let items = tasks.filter { item in
+                item.start(on: day) != nil || (day == draft.day && draft.untimed.contains { $0.id == item.id })
+            }
+            if day != draft.day && items.isEmpty { continue }
+            let existing = data.plans.first { $0.day == day }
+            if day != draft.day && existing == nil { continue } // Automatic plans read task start dates.
+            let plan = existing ?? DailyPlan(day: day)
+            if existing == nil { context.insert(plan); created.append(plan) }
+            if day == draft.day { plan.taskIDs = items.map(\.id) }
+            else { plan.taskIDs.append(contentsOf: items.map(\.id)) }
+        }
+        commitTask("Plan saved") { context in
+            for (task, estimate) in estimates { task.minutes = estimate }
+            for (task, start, order, second, minutes) in original {
+                task.planned = start
+                task.planOrder = order
+                task.continuationStart = second
+                task.continuationMinutes = minutes
+            }
+            for (plan, ids) in before { plan.taskIDs = ids }
+            for plan in created { context.delete(plan) }
+        }
+        if taskUndo != nil { editor = nil }
+    }
+
     func savePlan(_ tasks: [TaskItem], on day: Date, plans: [DailyPlan]) {
         let start = day.day
         let plan = plans.first { $0.day == start } ?? DailyPlan(day: start)
@@ -428,10 +476,12 @@ enum Editor: Identifiable {
 
     func changeTask(_ task: TaskItem, message: String, plans: [DailyPlan], apply: () -> Void) {
         let old = (task.title, task.minutes, task.priority, task.due, task.planned, task.shelved)
-        let links = (task.area, task.project, task.goal)
+        let links = (task.area, task.project, task.goal, task.continuationStart, task.continuationMinutes)
         let previous = plans.map { ($0, $0.taskIDs) }
         apply()
-        if old.4 != task.planned || old.5 != task.shelved {
+        if old.4 != task.planned || old.5 != task.shelved || (old.1 != task.minutes && task.continuationStart != nil) {
+            task.continuationStart = nil
+            task.continuationMinutes = nil
             for plan in plans {
                 if plan.day == task.planned?.day && !task.shelved {
                     if !plan.taskIDs.contains(task.id) { plan.taskIDs.append(task.id) }
@@ -442,7 +492,7 @@ enum Editor: Identifiable {
         }
         commitTask(message) { _ in
             (task.title, task.minutes, task.priority, task.due, task.planned, task.shelved) = old
-            (task.area, task.project, task.goal) = links
+            (task.area, task.project, task.goal, task.continuationStart, task.continuationMinutes) = links
             for (plan, ids) in previous where plan.taskIDs != ids { plan.taskIDs = ids }
         }
     }
@@ -597,6 +647,8 @@ struct CommandSnapshot: Codable {
     }
     struct TaskRecord: Codable {
         var source: UUID; var title: String; var notes: String; var minutes: Int; var priority: Int
+        var continuationStart: Date?
+        var continuationMinutes: Int?
         var due: Date?; var planned: Date?; var cadence: String; var notify: Bool; var steps: [StepItem]
         var area: UUID?; var project: UUID?; var goal: UUID?; var completed: Date?
         var shelved: Bool; var delegatedTo: String
@@ -741,6 +793,7 @@ struct CommandSnapshot: Codable {
         }
         tasks = data.tasks.map {
             TaskRecord(source: $0.id, title: $0.title, notes: $0.notes, minutes: $0.minutes, priority: $0.priority.rawValue,
+                       continuationStart: $0.continuationStart, continuationMinutes: $0.continuationMinutes,
                        due: $0.due, planned: $0.planned, cadence: $0.cadence.rawValue, notify: $0.notify, steps: $0.steps,
                        area: $0.area?.id, project: $0.project?.id, goal: $0.goal?.id, completed: $0.completed,
                        shelved: $0.shelved, delegatedTo: $0.delegatedTo)
@@ -884,6 +937,8 @@ struct CommandSnapshot: Codable {
             task.minutes = item.minutes
             task.priority = Priority(rawValue: item.priority) ?? .normal
             task.planned = item.planned
+            task.continuationStart = item.continuationStart
+            task.continuationMinutes = item.continuationMinutes
             task.cadence = Cadence(rawValue: item.cadence) ?? .never
             task.notify = item.notify
             task.steps = item.steps.map { StepItem(title: $0.title, done: $0.done) }

@@ -399,7 +399,7 @@ enum Ledger {
         let automatic = tasks.filter { task in
             task.active && !task.waiting && (
                 on(task.completed, start, calendar: calendar) ||
-                (task.completed == nil && (on(task.planned, start, calendar: calendar) || on(task.due, start, calendar: calendar)))
+                (task.completed == nil && (on(task.planned, start, calendar: calendar) || on(task.continuationStart, start, calendar: calendar) || on(task.due, start, calendar: calendar)))
             )
         }
         let selected = saved.map { plan in
@@ -418,7 +418,7 @@ enum Ledger {
 
     static func remainingEstimate(_ task: TaskItem, sessions: [FocusSession], on day: Date, now: Date, calendar: Calendar = .current) -> Int {
         let measured = Metrics.focusSeconds(sessions.filter { $0.taskID == task.id }, in: day.interval(calendar), now: now) / 60
-        return max(0, task.minutes - measured)
+        return max(0, task.estimate(on: day) - measured)
     }
 }
 
@@ -1249,4 +1249,105 @@ struct ModuleContract: Equatable {
             screen: false
         )
     ]
+}
+
+// A draft contains no persistent writes. Reserve whole intervals, never just a start time.
+struct DayDraft {
+    enum Choice { case tomorrow, split, keep }
+    struct Slot: Identifiable {
+        let task: TaskItem
+        let time: TimeWindow
+        var id: String { task.id.uuidString + String(time.start.timeIntervalSince1970) }
+    }
+    let removed: Set<UUID>
+    var slots = [Slot]()
+    var conflicts = [TaskItem]()
+    var untimed = [TaskItem]()
+    var free: [TimeWindow]
+    var later: [TimeWindow]
+    let available: Int
+    var estimate = 0
+    var events: [Commitment]
+    let day: Date
+    var spare: Int { free.reduce(0) { $0 + $1.minutes } }
+
+    static func take(_ minutes: Int, from windows: inout [TimeWindow], at preferred: Date? = nil) -> TimeWindow? {
+        guard minutes > 0 else { return nil }
+        for (index, window) in windows.enumerated() {
+            let start = preferred ?? window.start
+            let end = start.addingTimeInterval(Double(minutes) * 60)
+            guard start >= window.start, end <= window.end else { continue }
+            let rest = [TimeWindow(start: window.start, end: start), TimeWindow(start: end, end: window.end)]
+            windows.replaceSubrange(index...index, with: rest.filter { $0.minutes > 0 })
+            return TimeWindow(start: start, end: end)
+        }
+        return nil
+    }
+
+    init(_ data: Records, tasks: [TaskItem], choices: [UUID: Choice] = [:],
+         pins: [UUID: Date] = [:], removed: Set<UUID> = [], availability: AvailabilityPlan = AvailabilityStore.current) {
+        let today = data.now.day, tomorrow = today.days(1)
+        day = today
+        self.removed = removed
+        let ids = Set(tasks.map(\.id)).union(removed)
+        events = data.agenda(today).filter { !$0.allDay && $0.end > data.now }
+        func windows(_ date: Date) -> [TimeWindow] {
+            var busy = data.agenda(date)
+            for item in data.tasks where item.open && !ids.contains(item.id) {
+                if let start = item.start(on: date) {
+                    busy.append(Commitment(id: item.id.uuidString, title: item.title, start: start,
+                                           end: start.addingTimeInterval(Double(item.estimate(on: date)) * 60)))
+                }
+            }
+            return Capacity.load(on: date, plan: availability, commitments: busy, estimated: 0,
+                                 asOf: date == today ? data.now : nil).windows
+        }
+        free = windows(today)
+        later = windows(tomorrow)
+        available = free.reduce(0) { $0 + $1.minutes }
+        let ordered = tasks.filter { pins[$0.id] != nil } + tasks.filter { pins[$0.id] == nil }
+        for task in ordered {
+            let carried = task.continuationStart?.day == tomorrow ? (task.continuationMinutes ?? 0) : 0
+            let minutes = carried + Ledger.remainingEstimate(task, sessions: data.sessions, on: today, now: data.now)
+            let choice = choices[task.id]
+            if minutes == 0 { untimed.append(task); continue }
+            if choice == .tomorrow {
+                if let slot = Self.take(minutes, from: &later) { slots.append(Slot(task: task, time: slot)) }
+                else { conflicts.append(task) }
+                continue
+            }
+            if choice == .split {
+                let first = min(minutes / 2, free.map(\.minutes).max() ?? 0)
+                var copy = free
+                if first >= 5, let a = Self.take(first, from: &copy), let b = Self.take(minutes-first, from: &later) {
+                    free = copy
+                    estimate += first
+                    slots += [Slot(task: task, time: a), Slot(task: task, time: b)]
+                    continue
+                }
+                conflicts.append(task)
+                continue
+            }
+            estimate += minutes
+            if choice == .keep { untimed.append(task); continue }
+            if let slot = Self.take(minutes, from: &free, at: pins[task.id]) {
+                slots.append(Slot(task: task, time: slot))
+            } else { conflicts.append(task) }
+        }
+        slots.sort { $0.time.start < $1.time.start }
+    }
+}
+
+extension TaskItem {
+    func start(on date: Date) -> Date? {
+        if continuationStart?.day == date.day { return continuationStart }
+        return planned?.day == date.day ? planned : nil
+    }
+
+    func estimate(on date: Date) -> Int {
+        guard let second = continuationStart, let remaining = continuationMinutes else { return minutes }
+        if second.day == date.day { return remaining }
+        if planned?.day == date.day { return max(0, minutes - remaining) }
+        return minutes
+    }
 }

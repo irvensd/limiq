@@ -45,6 +45,23 @@ struct CommandApp: App {
                 AppLaunch.onboardingComplete = true
             }
             #if DEBUG
+            if testID != nil, areaCount == 0, ProcessInfo.processInfo.environment["COMMAND_PLANNER"] != nil {
+                let context = store.mainContext
+                let day = Date.now.day
+                AvailabilityStore.save(.legacy(workStart: 10, workEnd: 14, protectStart: 0, protectEnd: 0))
+                let plan = DailyPlan(day: day)
+                context.insert(plan)
+                for (i, name) in ["Send client proposal", "Review launch copy", "Plan Friday workshop", "Book a dentist visit"].enumerated() {
+                    let task = TaskItem(name)
+                    task.minutes = [45,30,30,10][i]
+                    if i == 0 { task.due = day.at(16) }
+                    if i == 1 { task.priority = .high }
+                    if i == 2 { task.due = day.days(2).at(16) }
+                    context.insert(task)
+                    if i < 3 { plan.taskIDs.append(task.id) }
+                }
+                try context.save()
+            }
             if testID != nil, areaCount == 0, ProcessInfo.processInfo.environment["COMMAND_TASKS"] == "1" {
                 let studio = LifeArea("Studio", "pencil", 1, position: 10)
                 let project = Project("Northline", area: studio)
@@ -286,6 +303,16 @@ struct CommandTabs: View {
     private func dashboardRecords(_ records: Records) -> Records {
         var data = records
         #if DEBUG
+        if AppLaunch.storeName.hasPrefix("UITest-"), let mode = ProcessInfo.processInfo.environment["COMMAND_PLANNER"] {
+            let d = data.now.day
+            data.now = d.at(9,41)
+            data.events = [
+                Commitment(id: "team", title: "Team sync", start: d.at(10,45), end: d.at(11,15)),
+                Commitment(id: "lunch", title: "Lunch with Maya", start: d.at(12), end: d.at(13)),
+                Commitment(id: "personal", title: "Protected time", start: d.at(13,30), end: d.at(14), protected: true)
+            ]
+            if mode == "conflict" { data.events.append(Commitment(id: "call", title: "Client call", start: d.at(13), end: d.at(13,30))) }
+        }
         if AppLaunch.storeName.hasPrefix("UITest-"), let mode = ProcessInfo.processInfo.environment["COMMAND_FIRST_DAY"] {
             let day = data.now.day
             data.now = day.at(9, 15)
@@ -375,7 +402,7 @@ struct CommandTabs: View {
                 case let .inbox(item): InboxOrganizer(item: item)
                 case let .focus(task): FocusView(preferred: task)
                 case .settings: SettingsView()
-                case .dayPlan: DayPlannerView()
+                case .dayPlan: DayPlannerView().presentationSizing(PlannerSizing())
                 case let .routine(routine, area): RoutineEditor(routine: routine, area: area)
                 }
             }
@@ -385,6 +412,13 @@ struct CommandTabs: View {
         .modifier(SaveAlert(presentedInSheet: false))
         .environment(\.records, data)
         .sensoryFeedback(.success, trigger: workspace.feedback)
+        #if DEBUG
+        .onAppear {
+            if AppLaunch.storeName.hasPrefix("UITest-"), ProcessInfo.processInfo.environment["COMMAND_PLANNER"] != nil {
+                workspace.editor = .dayPlan
+            }
+        }
+        #endif
         .task(id: phase) {
             guard phase == .active else { return }
             workspace.calendar.refresh(blocks: blockStamps)

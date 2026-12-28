@@ -760,6 +760,7 @@ struct TaskGroups {
         let ids = Set(committed.map(\.id))
         let nextIDs = Set(data.committed(on: next).map(\.id))
         func day(_ task: TaskItem) -> Date? {
+            if task.start(on: start) != nil { return start }
             if let planned = task.planned { return planned.day }
             if ids.contains(task.id) { return start }
             if nextIDs.contains(task.id) { return next }
@@ -774,173 +775,345 @@ struct TaskGroups {
     }
 }
 
+struct PlannerSizing: PresentationSizing {
+    func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
+        var size = PagePresentationSizing.page.proposedSize(for: root, context: context)
+        // Let the sheet clamp to compact screens and use both panes on wide displays.
+        size.width = 840
+        return size
+    }
+}
+
 struct DayPlannerView: View {
     @Environment(\.records) private var data
+    @Environment(\.colorScheme) private var scheme
     @Environment(Workspace.self) private var workspace
-    @State private var chosen: [UUID] = []
+    @Environment(\.dynamicTypeSize) private var type
+    @State private var chosen = [UUID]()
+    @State private var choices = [UUID: DayDraft.Choice]()
+    @State private var pins = [UUID: Date]()
+    @State private var removed = Set<UUID>()
+    @State private var preview = false
     @State private var ready = false
-    @State private var moving: TaskItem?
-    @State private var when = Date()
-    @State private var person = ""
+    @State private var inspecting: TaskItem?
+    @State private var selectedID: UUID?
+    @State private var showAll = false
     @State private var delegating: TaskItem?
+    @State private var person = ""
+
+    private var selected: [TaskItem] {
+        chosen.compactMap { id in data.tasks.first { $0.id == id && $0.open } }
+    }
+
+    private func draft(_ change: (UUID, DayDraft.Choice)? = nil) -> DayDraft {
+        var options = choices
+        if let change { options[change.0] = change.1 }
+        return DayDraft(data, tasks: selected, choices: options, pins: pins, removed: removed)
+    }
 
     var body: some View {
-        let suggestions = Briefing(data).suggestions
-        let selected = chosen.compactMap { id in data.tasks.first { $0.id == id && $0.open } }
-        let estimate = selected.reduce(0) { $0 + Ledger.remainingEstimate($1, sessions: data.sessions, on: data.now, now: data.now) }
-        let load = Capacity.load(on: data.now, plan: AvailabilityStore.current, commitments: data.agenda(data.now),
-                                 estimated: estimate, asOf: data.now)
-        let overdue = data.deadlines.filter { $0.due! < data.now.day }
-        let upcoming = data.deadlines.filter { $0.due! >= data.now && $0.due! < data.now.day.days(2) }
-        List {
-            Section {
-                if suggestions.isEmpty {
-                    Button("Add a task", systemImage: "plus") { workspace.editor = .task() }
-                    Button("Schedule time", systemImage: "calendar") { workspace.editor = .block(day: data.now) }
-                }
-                ForEach(suggestions) { task in
-                    Button { toggle(task) } label: {
-                        HStack(alignment: .top) {
-                            Image(systemName: chosen.contains(task.id) ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(Color.command)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(task.title).foregroundStyle(.primary)
-                                Text(Ranking.reason(task, now: data.now)).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
+        let plan = draft()
+        let issue = preview ? plan.conflicts.first : nil
+        GeometryReader { bounds in
+            let wide = bounds.size.width >= 650 && !type.isAccessibilitySize
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    List {
+                        summary(plan, issue: issue)
+                        if let issue { adjustment(issue) }
+                        else if preview { timeline(plan, wide: wide) }
+                        else { priorities(plan) }
                     }
-                    .accessibilityIdentifier("suggest \(task.title)")
-                }
-            } header: { Text("Suggested priorities") } footer: {
-                Text("Suggestions follow deadline, priority, effort, and strategic classification. A critical or overdue task stays ahead of a strategic one.")
-            }
-            Section {
-                if selected.isEmpty { Text("Choose the commitments for today.").foregroundStyle(.secondary) }
-                ForEach(chosen, id: \.self) { id in
-                    if let task = selected.first(where: { $0.id == id }) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(task.title)
-                            Text(timing(task)).font(.caption).foregroundStyle(.secondary)
-                            HStack {
-                                Button("Remove") { toggle(task) }
-                                    .buttonStyle(.borderless)
-                                    .accessibilityLabel("Remove \(task.title) from today’s plan")
-                                Button("Tomorrow") {
-                                    workspace.reschedule(task, to: data.now.day.days(1).at(9), plans: data.plans)
-                                    chosen.removeAll { $0 == task.id }
-                                }
-                                .buttonStyle(.borderless)
-                                .accessibilityIdentifier("reschedule \(task.title)")
-                                if !load.windows.isEmpty {
-                                    Menu("Place") {
-                                        ForEach(load.windows) { window in
-                                            Button(window.start.formatted(date: .omitted, time: .shortened)) {
-                                                workspace.place(task, at: window.start)
-                                            }
-                                        }
-                                    }
-                                    .accessibilityIdentifier("place \(task.title)")
-                                }
-                            }.font(.subheadline.weight(.medium))
+                    .listStyle(.plain)
+                    .environment(\.defaultMinListRowHeight, 44)
+                    if issue == nil {
+                        Button {
+                            if preview { workspace.applyDraft(plan, tasks: selected, data: data) }
+                            else { preview = true }
+                        } label: {
+                            Text(preview ? "Save today’s plan" : "Preview time blocks")
+                                .foregroundStyle(scheme == .dark ? Color.black : Color.white)
+                                .font(.headline).frame(maxWidth: .infinity, minHeight: 40)
                         }
+                        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(.command)
+                        .accessibilityIdentifier(preview ? "savePlan" : "previewPlan")
+                        .disabled(chosen.isEmpty && data.committed(on: data.now).isEmpty)
+                        .padding(.horizontal, 20).padding(.vertical, 8)
                     }
                 }
-                .onMove { chosen.move(fromOffsets: $0, toOffset: $1) }
-            } header: { Text("Today’s commitments") } footer: {
-                Text("Tomorrow and Place change when you will do the work. Deadlines stay where you set them. \(Metrics.duration(estimate)) estimated · \(Metrics.duration(load.available)) still open.")
-            }
-            Section("Available time") {
-                LabeledContent("Total availability", value: Metrics.duration(load.total))
-                LabeledContent("Still open", value: Metrics.duration(load.available))
-                LabeledContent("Scheduled", value: Metrics.duration(load.scheduled))
-                LabeledContent("Unscheduled estimates", value: Metrics.duration(estimate))
-                Text(load.reason).font(.footnote).foregroundStyle(load.overloaded ? .orange : .secondary)
-                if load.scheduledOutside > 0 {
-                    LabeledContent("Outside working hours", value: Metrics.duration(load.scheduledOutside))
+                .padding(.trailing, wide ? 16 : 0)
+                if wide {
+                    Divider()
+                    List {
+                        if let issue { impact(issue) }
+                        else if preview, let item = selected.first(where: { $0.id == selectedID }) ?? selected.first {
+                            details(item, plan)
+                        } else {
+                            Text("Schedule preview").font(.title2.bold()).listRowSeparator(.hidden)
+                            timeline(plan, wide: true)
+                        }
+                    }.listStyle(.plain).padding(.leading, 20)
                 }
-                if load.windows.isEmpty {
-                    Text("No open window of 15 minutes or more.").foregroundStyle(.secondary)
-                }
-                ForEach(load.windows) { window in
-                    LabeledContent(window.start.formatted(date: .omitted, time: .shortened),
-                                   value: Metrics.duration(window.minutes))
-                }
-            }
-            if !overdue.isEmpty {
-                Section("Overdue") { ForEach(overdue) { task in disposition(task) } }
-            }
-            if !upcoming.isEmpty {
-                Section("Upcoming") { ForEach(upcoming) { task in disposition(task) } }
             }
         }
-        .commandScreen()
-        .navigationTitle("Plan my day")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            EditButton()
-            Button("Save") { workspace.savePlan(selected, on: data.now, plans: data.plans) }
-                .accessibilityIdentifier("savePlan")
+            ToolbarItem(placement: .cancellationAction) {
+                Button(preview ? "Back" : "Cancel") {
+                    if preview { preview = false } else { workspace.editor = nil }
+                }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Text(data.now.formatted(.dateTime.weekday().month().day())).foregroundStyle(.secondary)
+            }
         }
         .onAppear {
             guard !ready else { return }
             ready = true
-            let existing = data.plans.first { $0.day == data.now.day }?.taskIDs
-            chosen = existing ?? data.committed(on: data.now).filter { $0.open }.map(\.id)
-            when = data.now.day.days(1).at(9)
-        }
-        .sheet(item: $moving) { task in
-            NavigationStack {
-                Form {
-                    DatePicker("Planned time", selection: $when)
-                    Text("The deadline does not change.").font(.footnote).foregroundStyle(.secondary)
-                    Button("Move planned time") {
-                        workspace.reschedule(task, to: when, plans: data.plans)
-                        chosen.removeAll { $0 == task.id }
-                        moving = nil
-                    }
-                }
-                .navigationTitle(task.title)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar { Button("Cancel") { moving = nil } }
+            let committed = data.committed(on: data.now).filter(\.open)
+            chosen = committed.map(\.id)
+            for task in data.ordered where task.start(on: data.now) != nil {
+                if !chosen.contains(task.id) { chosen.append(task.id) }
+                if let start = task.start(on: data.now), start >= data.now { pins[task.id] = start }
+                if task.continuationStart?.day == data.now.day.days(1) { choices[task.id] = .split }
             }
-            .presentationDetents([.medium])
+            #if DEBUG
+            if AppLaunch.storeName.hasPrefix("UITest-"), let mode = ProcessInfo.processInfo.environment["COMMAND_PLANNER"] {
+                preview = mode != "choose"
+            }
+            #endif
+        }
+        .sheet(item: $inspecting) { item in
+            NavigationStack {
+                List { details(item, draft()) }.listStyle(.plain)
+                    .toolbar { Button("Done") { inspecting = nil } }
+            }.presentationDetents([.medium, .large])
         }
         .alert("Delegate", isPresented: Binding(get: { delegating != nil }, set: { if !$0 { delegating = nil } })) {
             TextField("Person", text: $person)
-            Button("Delegate") {
-                if let delegating { workspace.delegate(delegating, to: person) }
-                if let id = delegating?.id { chosen.removeAll { $0 == id } }
-                person = ""
-                delegating = nil
-            }
-            Button("Cancel", role: .cancel) { delegating = nil }
-        } message: { Text("This stays on the device and removes the task from today’s active list.") }
-    }
-
-    private func timing(_ task: TaskItem) -> String {
-        var parts: [String] = []
-        if let due = task.due { parts.append("Due \(due.formatted(date: .abbreviated, time: .shortened))") }
-        if let planned = task.planned { parts.append("Planned \(planned.formatted(date: .abbreviated, time: .shortened))") }
-        return parts.isEmpty ? "No deadline" : parts.joined(separator: " · ")
-    }
-
-    private func toggle(_ task: TaskItem) {
-        if let index = chosen.firstIndex(of: task.id) { chosen.remove(at: index) }
-        else { chosen.append(task.id) }
-    }
-
-    @ViewBuilder private func disposition(_ task: TaskItem) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(task.title)
-            HStack {
-                Button("Include") { if !chosen.contains(task.id) { chosen.append(task.id) } }
-                Button("Tomorrow") {
-                    workspace.reschedule(task, to: data.now.day.days(1).at(9), plans: data.plans)
+            Button("Delegate now") {
+                if let task = delegating {
+                    workspace.delegate(task, to: person)
                     chosen.removeAll { $0 == task.id }
-                }.accessibilityIdentifier("reschedule \(task.title)")
-                Button("Pick time") { when = task.due ?? data.now.day.days(1).at(9); moving = task }
-            }.font(.subheadline.weight(.medium)).buttonStyle(.borderless)
+                }
+                delegating = nil
+            }.disabled(person.trimmed.isEmpty)
+            Button("Cancel", role: .cancel) { delegating = nil }
+        } message: { Text("Delegation takes effect immediately, even if you cancel this draft.") }
+    }
+
+    private func summary(_ plan: DayDraft, issue: TaskItem?) -> some View {
+        let excess = plan.estimate - plan.available
+        return VStack(alignment: .leading, spacing: 13) {
+            Text(issue != nil ? "Adjust my plan" : preview ? "Time blocks" : "Plan my day").font(.largeTitle.bold())
+            LabeledContent {
+                Text("\(Metrics.duration(plan.available)) available").font(.subheadline)
+            } label: {
+                Text(excess > 0 ? "\(Metrics.duration(excess)) over capacity" : "\(Metrics.duration(plan.estimate)) selected")
+                    .font(.headline)
+            }
+            ProgressView(value: Double(min(plan.available, plan.estimate)), total: Double(max(1, plan.available)))
+                .tint(.command)
+            Text(issue.map { "No matching opening for \($0.title)." } ?? (
+                    !plan.conflicts.isEmpty ? "Review \(plan.conflicts.count) scheduling conflicts before saving." :
+                    "\(Metrics.duration(plan.spare)) free after scheduled work."))
+                .font(.subheadline).foregroundStyle(.secondary)
+        }.padding(.bottom, 8).listRowSeparator(.hidden)
+    }
+
+    @ViewBuilder private func priorities(_ plan: DayDraft) -> some View {
+        let rest = data.ordered.filter { !chosen.contains($0.id) }
+        let candidates = rest.filter { ($0.planned?.day ?? data.now.day) <= data.now.day }
+        let fitting = candidates.filter { item in plan.free.contains { $0.minutes >= item.minutes } }
+        let urgent = candidates.filter { $0.priority == .critical || ($0.due ?? .distantFuture) < data.now }
+        let others = candidates.filter { !urgent.contains($0) }
+        let suggested = Array((urgent + others.filter { fitting.contains($0) } + others.filter { !fitting.contains($0) }).prefix(4))
+        LabeledContent {
+            Text("\(chosen.count) selected").font(.subheadline)
+        } label: { Text("Suggested priorities").font(.title3.bold()) }.listRowSeparator(.hidden)
+        ForEach(selected) { item in priority(item, plan) }
+            .onMove { chosen.move(fromOffsets: $0, toOffset: $1) }
+        ForEach(showAll ? rest : suggested) { item in priority(item, plan) }
+        if rest.count > suggested.count {
+            Button(showAll ? "Show suggestions" : "Choose another task", systemImage: "list.bullet") { showAll.toggle() }
         }
+        Button("Add a task", systemImage: "plus") { workspace.editor = .task() }
+        NavigationLink("Edit availability") { AvailabilityEditor() }
+    }
+
+    private func priority(_ item: TaskItem, _ plan: DayDraft) -> some View {
+        let picked = chosen.contains(item.id)
+        let minutes = Ledger.remainingEstimate(item, sessions: data.sessions, on: data.now, now: data.now)
+        let short = plan.free.contains { $0.minutes >= minutes } ? "Fits an open window" : "Short task"
+        let reason = Ranking.reason(item, now: data.now).replacingOccurrences(of: "Short enough for an open window", with: short)
+        return HStack {
+            Button {
+                if picked {
+                    chosen.removeAll { $0 == item.id }
+                    if item.start(on: data.now) != nil { removed.insert(item.id) }
+                    choices[item.id] = nil
+                    pins[item.id] = nil
+                } else {
+                    removed.remove(item.id)
+                    chosen.append(item.id)
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                        .font(.title2).foregroundStyle(picked ? Color.command : Color.secondary)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.title).font(.body.weight(.medium))
+                        Text(item.due.map { "Due " + $0.formatted(date: .abbreviated, time: .shortened) } ??
+                             (reason == "Short enough for an open window" ? "Short task" : reason))
+                            .font(.caption).foregroundStyle(.secondary)
+                        if choices[item.id] == .tomorrow { Text("Moving to tomorrow").font(.caption).foregroundStyle(Color.command) }
+                        else if let date = item.planned, date.day != data.now.day {
+                            Text("Planned \(date.formatted())").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Text(Metrics.duration(minutes)).font(.subheadline).foregroundStyle(.secondary)
+                }.frame(minHeight: 50).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("suggest \(item.title)")
+                .accessibilityValue(picked ? "Selected" : "Not selected")
+            Menu {
+                if picked {
+                    Button("Move to top") { chosen.removeAll { $0 == item.id }; chosen.insert(item.id, at: 0) }
+                    Button("Choose time") { inspecting = item }
+                    Button("Tomorrow") { choices[item.id] = .tomorrow; pins[item.id] = nil }
+                }
+                Button("Delegate") { person = ""; delegating = item }
+            } label: { Image(systemName: "ellipsis").frame(width: 36, height: 44) }
+            .accessibilityLabel("Options for \(item.title)")
+        }
+    }
+
+    private struct Entry: Identifiable {
+        let id: String
+        let title: String
+        let start: Date
+        let end: Date
+        let task: TaskItem?
+        var free = false
+        var protected = false
+    }
+
+    @ViewBuilder private func timeline(_ plan: DayDraft, wide: Bool) -> some View {
+        let events = plan.events.map { Entry(id: $0.id, title: $0.title, start: $0.start, end: $0.end, task: nil, protected: $0.protected) }
+        let rows = plan.slots.map { Entry(id: $0.id, title: $0.task.title, start: $0.time.start, end: $0.time.end, task: $0.task) }
+        let gaps = plan.free.map { Entry(id: "gap-\($0.start)", title: "Free", start: $0.start, end: $0.end, task: nil, free: true) }
+        ForEach((events + rows + gaps).sorted { $0.start < $1.start }) { entry in
+            if entry.free {
+                LabeledContent(entry.start.formatted(date: .omitted, time: .shortened),
+                               value: "\(Metrics.duration(Int(entry.end.timeIntervalSince(entry.start)/60))) free")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                let tomorrow = entry.start.day > plan.day
+                let late = entry.task?.due.map { $0 < entry.end } ?? false
+                Button {
+                    if let task = entry.task {
+                        selectedID = task.id
+                        if !wide { inspecting = task }
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        Text(entry.start.formatted(date: .omitted, time: .shortened)).font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary).frame(minWidth: 69, alignment: .trailing)
+                        Capsule().fill(entry.task == nil ? Color.teal : Color.command).frame(width: 4, height: 44)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(entry.title).font(.body.weight(.medium))
+                            Text((tomorrow ? "Tomorrow · " : "") + Metrics.duration(Int(entry.end.timeIntervalSince(entry.start)/60)) +
+                                 (entry.protected ? " · Protected" : entry.task == nil ? " · Calendar" : " · Task")).font(.caption).foregroundStyle(.secondary)
+                            if late { Text("After deadline").font(.caption).foregroundStyle(.red) }
+                        }
+                        Spacer()
+                        Image(systemName: entry.task == nil ? "lock" : "chevron.right").font(.caption).foregroundStyle(.secondary)
+                    }.frame(minHeight: 48).contentShape(Rectangle())
+                }.buttonStyle(.plain).allowsHitTesting(entry.task != nil)
+            }
+        }
+        ForEach(data.tasks.filter { removed.contains($0.id) }) { item in
+            LabeledContent(item.title, value: "Remove planned time")
+        }
+        ForEach(plan.untimed) { item in
+            LabeledContent(item.title, value: "No time reserved")
+        }
+    }
+
+    @ViewBuilder private func details(_ item: TaskItem, _ plan: DayDraft) -> some View {
+        Text("Block details").foregroundStyle(.secondary)
+        Text(item.title).font(.title2.bold())
+        ForEach(plan.slots.filter { $0.task.id == item.id }) { slot in
+            LabeledContent(slot.time.start.day == plan.day ? "Today" : "Tomorrow",
+                           value: slot.time.start.formatted(date: .omitted, time: .shortened))
+            LabeledContent("Duration", value: Metrics.duration(slot.time.minutes))
+        }
+        LabeledContent("Deadline", value: item.due?.formatted() ?? "None")
+        Section("Change time") {
+            DatePicker("Start", selection: Binding(get: {
+                max(data.now, pins[item.id] ?? plan.slots.first { $0.task.id == item.id && $0.time.start.day == plan.day }?.time.start ?? data.now)
+            }, set: { date in
+                pins[item.id] = date
+                choices[item.id] = nil
+            }), in: data.now...data.now.day.days(1).addingTimeInterval(-0.001))
+            Button("Find an opening today") { pins[item.id] = nil; choices[item.id] = nil }
+            Button("Move to tomorrow") { choices[item.id] = .tomorrow; pins[item.id] = nil; inspecting = nil }
+                .accessibilityIdentifier("reschedule \(item.title)")
+            Text("Your deadline stays the same.").font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private func adjustment(_ item: TaskItem) -> some View {
+        Text(item.title).font(.title3.bold())
+        Text(Metrics.duration(item.minutes) + (item.due.map { " · Due " + $0.formatted() } ?? " · No deadline"))
+            .foregroundStyle(.secondary)
+        if pins[item.id] != nil || choices[item.id] != nil {
+            Button("Find another time today") { pins[item.id] = nil; choices[item.id] = nil }
+        }
+        option(item, .tomorrow, "Move to tomorrow", "calendar")
+        option(item, .split, "Split across two days", "square.split.2x1")
+        option(item, .keep, "Keep on today’s list", "checklist")
+        Text("Choose an option to preview it. Deadlines stay unchanged until you edit them separately.")
+            .font(.footnote).foregroundStyle(.secondary)
+    }
+
+    private func option(_ item: TaskItem, _ choice: DayDraft.Choice, _ title: String, _ icon: String) -> some View {
+        let result = draft((item.id, choice))
+        let slots = result.slots.filter { $0.task.id == item.id }
+        let disabled = result.conflicts.contains { $0.id == item.id }
+        return Button {
+            choices[item.id] = choice
+            pins[item.id] = nil
+            selectedID = item.id
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: icon).foregroundStyle(Color.command).frame(width: 24)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(title).font(.headline)
+                    if disabled { Text("No matching opening").foregroundStyle(.secondary) }
+                    if choice == .keep { Text("No time reserved").foregroundStyle(.secondary) }
+                    ForEach(slots) { slot in
+                        Text("\(slot.time.start.formatted(date: .abbreviated, time: .shortened)) · \(Metrics.duration(slot.time.minutes))")
+                            .foregroundStyle(.secondary)
+                        if let due = item.due, slot.time.end > due { Text("After deadline").foregroundStyle(.red) }
+                    }
+                }.font(.subheadline)
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+            }.padding(.vertical, 7).contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(disabled)
+    }
+
+    @ViewBuilder private func impact(_ item: TaskItem) -> some View {
+        let result = draft((item.id, .tomorrow))
+        Text("If moved to tomorrow").font(.title2.bold())
+        if let slot = result.slots.first(where: { $0.task.id == item.id }) {
+            Text(item.title).font(.headline)
+            LabeledContent("Start", value: slot.time.start.formatted())
+            LabeledContent("Today", value: "\(Metrics.duration(result.spare)) free")
+            LabeledContent("Tomorrow", value: "\(Metrics.duration(result.later.reduce(0) { $0 + $1.minutes })) free")
+        } else { Text("No opening tomorrow for this task.") }
+        LabeledContent("Deadline", value: item.due?.formatted() ?? "None")
     }
 }
 

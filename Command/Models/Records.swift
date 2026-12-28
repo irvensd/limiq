@@ -154,6 +154,8 @@ struct StepItem: Codable, Identifiable, Equatable {
     @Relationship(deleteRule: .nullify, inverse: \InboxItem.capturedTask) var sourceCapture: InboxItem?
     var predecessor: UUID?
     var planned: Date?
+    var continuationStart: Date?
+    var continuationMinutes: Int?
     var planOrder = 0
     var delegatedTo = ""
     var shelved = false

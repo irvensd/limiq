@@ -694,33 +694,14 @@ struct ModuleSettings: View {
         List {
             Section {
                 ForEach(available) { item in
-                    let enabled = layout.items.first { $0.id == item.id }?.enabled ?? false
-                    let pinned = layout.items.first { $0.id == item.id }?.pinned ?? false
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(item.id.title).fontWeight(.medium)
-                        Text(item.id.summary).font(.caption).foregroundStyle(.secondary)
-                        Toggle("Show in Workspace", isOn: Binding(get: { enabled }, set: { on in
-                            let current = ModuleStore.load()
-                            let keep = current.items.first { $0.id == item.id }?.pinned ?? false
-                            layout = current.setting(item.id, enabled: on, pinned: on && keep)
-                            store()
-                        }))
-                        .accessibilityIdentifier("moduleEnabled \(item.id.rawValue)")
-                        Toggle("Pin", isOn: Binding(get: { pinned }, set: { on in
-                            layout = ModuleStore.load().setting(item.id, enabled: true, pinned: on)
-                            store()
-                        }))
-                        .disabled(!enabled)
-                        .accessibilityIdentifier("modulePinned \(item.id.rawValue)")
-                    }
-                    .padding(.vertical, 4)
+                    moduleRow(item)
                 }
                 .onMove { offsets, destination in
                     layout = layout.movingAvailable(from: offsets, toOffset: destination)
                     store()
                 }
             } header: { Text("Modules") } footer: {
-                Text("A new workspace starts with Projects, Training, Goals, Routines, and Notes & Ideas. Anything else is a folder you create. Pins also appear on Today and Review.")
+                Text("Pinned modules also appear on Today and Review. Hiding a module keeps its data.")
             }
             Section {
                 Button("New workspace", systemImage: "plus") { showCreator = true }
@@ -743,6 +724,76 @@ struct ModuleSettings: View {
         .navigationTitle("Workspace settings")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { EditButton() }
+    }
+
+    private enum Placement: String, CaseIterable {
+        case visible = "Visible"
+        case pinned = "Pinned"
+        case hidden = "Hidden"
+
+        var symbol: String {
+            switch self {
+            case .visible: "eye"
+            case .pinned: "pin.fill"
+            case .hidden: "eye.slash"
+            }
+        }
+    }
+
+    private func moduleRow(_ item: ModuleLayout.Item) -> some View {
+        let placement: Placement = !item.enabled ? .hidden : item.pinned ? .pinned : .visible
+        let status = HStack(spacing: 5) {
+            if placement == .pinned { Image(systemName: placement.symbol).font(.caption) }
+            Text(placement.rawValue)
+            Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
+        }
+        .font(.subheadline.weight(.medium))
+        .foregroundStyle(placement == .pinned ? Color.command : Color.secondary)
+        .fixedSize(horizontal: true, vertical: false)
+
+        return Menu {
+            Picker(item.id.title, selection: Binding(get: { placement }, set: { value in
+                layout = layout.setting(item.id, enabled: value != .hidden, pinned: value == .pinned)
+                store()
+            })) {
+                ForEach(Placement.allCases, id: \.self) { value in
+                    Label(value.rawValue, systemImage: value.symbol).tag(value)
+                }
+            }.pickerStyle(.inline)
+        } label: {
+            HStack(alignment: .top, spacing: 14) {
+                Image(systemName: item.id.symbol)
+                    .font(.title3.weight(.medium))
+                    .foregroundStyle(placement == .hidden ? Color.secondary : item.id.tint)
+                    .frame(width: 26, height: 24)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 6) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            Text(item.id.title).font(.headline).fixedSize()
+                            Spacer(minLength: 0)
+                            status
+                        }
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(item.id.title).font(.headline)
+                            status
+                        }
+                    }
+                    Text(item.id.summary).font(.subheadline).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(item.id.title)
+        .accessibilityValue(placement.rawValue)
+        .accessibilityHint("Change visibility or pin this module")
+        .accessibilityIdentifier("modulePlacement \(item.id.rawValue)")
     }
 
     private func store() {

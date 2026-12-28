@@ -828,7 +828,7 @@ private struct DayTimeline: View {
 
     private func plannedHere(_ hour: Int) -> Bool {
         planned.contains { task in
-            guard task.open, let planned = task.planned, planned.day == day.day else { return false }
+            guard task.open, let planned = task.start(on: day) else { return false }
             return Calendar.current.component(.hour, from: planned) == hour
         }
     }

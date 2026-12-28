@@ -40,11 +40,12 @@ struct WorkspaceHome: View {
         let modules = ModuleStore.load().items.compactMap { $0.enabled && $0.id.available ? $0.id : nil }
         let folders = data.hubs.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         let pinned = modules.contains(.projects) ? activeProjects.first { $0.id.uuidString == pinnedID } : nil
-        Group {
-            if firstSteps >= 0 && !dismissedStarter && !browsing && folders.isEmpty &&
+        let showStarter = firstSteps >= 0 && !dismissedStarter && !browsing && folders.isEmpty &&
                 data.projects.isEmpty && data.goals.isEmpty && data.routines.isEmpty &&
                 data.programs.isEmpty && data.workouts.isEmpty && data.sermons.isEmpty &&
-                data.research.isEmpty && ModuleStore.load() == .standard && !data.activeAreas.isEmpty {
+                data.research.isEmpty && ModuleStore.load() == .standard && !data.activeAreas.isEmpty
+        Group {
+            if showStarter {
                 StarterPage(title: "Workspace", heading: "Ideas for your areas",
                             hint: "Choose an idea to edit it before saving.", dismissed: $dismissedStarter) {
                     Image(systemName: "folder.fill").font(.largeTitle).foregroundStyle(.orange.gradient)
@@ -89,7 +90,13 @@ struct WorkspaceHome: View {
         }
         .commandScreen()
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItemGroup(placement: .topBarTrailing) { header } }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if !verticalBars || showStarter {
+                    header
+                }
+            }
+        }
         .navigationDestination(isPresented: $showModuleSettings) { ModuleSettings() }
         .navigationDestination(isPresented: $showSearch) { SearchHome() }
         .sheet(isPresented: $creatingWorkspace) {
@@ -102,7 +109,12 @@ struct WorkspaceHome: View {
     }
 
     @Environment(\.usesVerticalToolbar) private var verticalBars
+    #if DEBUG
+    @State private var selection: Selection? = AppLaunch.storeName.hasPrefix("UITest-") &&
+        ProcessInfo.processInfo.environment["COMMAND_PROJECTS_PANE"] == "1" ? .module(.projects) : nil
+    #else
     @State private var selection: Selection?
+    #endif
     @State private var starter = ""
 
     private func duo(_ modules: [ModuleID], _ folders: [CustomWorkspace], _ pin: Project?) -> some View {
@@ -112,57 +124,71 @@ struct WorkspaceHome: View {
         let current = selection.flatMap { choices.contains($0) ? $0 : nil } ?? choices.first
         return GeometryReader { bounds in
             let split = bounds.size.width >= 760 && !size.isAccessibilitySize
-            HStack(spacing: 0) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text("Workspace").font(CommandDesign.pageTitle).accessibilityAddTraits(.isHeader).padding(.bottom, 28)
-                        if empty {
-                            welcome(split)
-                        } else {
-                            if let pin {
-                                pinSummary(pin, split, current)
-                            }
-                            HStack {
-                                Text("My workspace").font(CommandDesign.sectionTitle)
-                                Spacer()
-                                if pin == nil && modules.contains(.projects) && !activeProjects.isEmpty {
-                                    Button("Pin project") { choosingProject = true }.font(.subheadline)
+            Group {
+                if !split && selection == .module(.projects) {
+                    ProjectsHome(close: { selection = nil })
+                } else {
+                    HStack(spacing: 0) {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 0) {
+                                AdaptiveHeader {
+                                    Text("Workspace").font(CommandDesign.pageTitle).accessibilityAddTraits(.isHeader)
+                                } action: {
+                                    HStack(spacing: 8) {
+                                        searchButton
+                                        addMenu(projects: modules.contains(.projects))
+                                    }
+                                }.padding(.bottom, 18)
+                                if empty {
+                                    settingsMenu(duo: true)
+                                    welcome(split)
+                                } else {
+                                    if let pin {
+                                        pinSummary(pin, split, current)
+                                    }
+                                    HStack {
+                                        Text("My workspace").font(CommandDesign.sectionTitle)
+                                        Spacer()
+                                        if pin == nil && modules.contains(.projects) && !activeProjects.isEmpty {
+                                            Button("Pin project") { choosingProject = true }.font(.subheadline)
+                                        }
+                                        settingsMenu(duo: true)
+                                    }
+                                    ForEach(modules) { id in
+                                        Button { selection = .module(id) } label: {
+                                            duoRow(id.title, id.symbol, id.tint, status(id), split && current == .module(id))
+                                        }.buttonStyle(.pressed)
+                                    }
+                                    ForEach(folders) { hub in
+                                        Button { selection = .folder(hub.id) } label: {
+                                            duoRow(hub.name, hub.symbol, .command, "", split && current == .folder(hub.id))
+                                        }.buttonStyle(.pressed)
+                                    }
+                                    Button("New workspace", systemImage: "folder.badge.plus") {
+                                        starter = ""
+                                        creatingWorkspace = true
+                                    }.frame(minHeight: 60)
+                                    recentSection(modules: modules, pinned: pin)
                                 }
-                                Button("Workspace settings", systemImage: "slider.horizontal.3") {
-                                    showModuleSettings = true
-                                }.labelStyle(.iconOnly).frame(width: 44, height: 44)
-                            }
-                            ForEach(modules) { id in
-                                Button { selection = .module(id) } label: {
-                                    duoRow(id.title, id.symbol, id.tint, status(id), split && current == .module(id))
-                                }.buttonStyle(.pressed)
-                            }
-                            ForEach(folders) { hub in
-                                Button { selection = .folder(hub.id) } label: {
-                                    duoRow(hub.name, hub.symbol, .command, "", split && current == .folder(hub.id))
-                                }.buttonStyle(.pressed)
-                            }
-                            Button("New workspace", systemImage: "folder.badge.plus") {
-                                starter = ""
-                                creatingWorkspace = true
-                            }.frame(minHeight: 60)
-                            recentSection(modules: modules, pinned: pin)
+                            }.padding(.horizontal, 24).padding(.vertical, 18)
                         }
-                    }.padding(.horizontal, 24).padding(.vertical, 18)
-                }
-                .frame(width: split ? bounds.size.width * 0.41 : nil)
-                if split {
-                    Divider().padding(.vertical, 16)
-                    if let current {
-                        destination(current, split: true)
-                            .id(current).frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        ScrollView { catalog.padding(28) }.frame(maxWidth: .infinity)
+                        .frame(width: split ? bounds.size.width * 0.41 : nil)
+                        if split {
+                            Divider().padding(.vertical, 16)
+                            if let current {
+                                destination(current, split: true)
+                                    .id(current).frame(maxWidth: .infinity, maxHeight: .infinity)
+                            } else {
+                                ScrollView { catalog.padding(28) }.frame(maxWidth: .infinity)
+                            }
+                        }
                     }
                 }
             }
-            .navigationDestination(item: Binding(get: { split ? nil : selection }, set: {
-                if !split { selection = $0 }
+            .navigationDestination(item: Binding(get: {
+                split || selection == .module(.projects) ? nil : selection
+            }, set: {
+                if !split && selection != .module(.projects) { selection = $0 }
             })) { value in destination(value, split: false) }
         }
         .onChange(of: choices) { if let selection, !choices.contains(selection) { self.selection = nil } }
@@ -230,6 +256,7 @@ struct WorkspaceHome: View {
 
     @ViewBuilder private func destination(_ value: Selection, split: Bool) -> some View {
         switch value {
+        case .module(.projects): ProjectsHome(embedded: split)
         case .module(let id): ModuleScreen(id: id)
         case .folder(let id):
             if let hub = data.hubs.first(where: { $0.id == id }) { CustomWorkspaceHome(hub: hub) }
@@ -399,11 +426,21 @@ struct WorkspaceHome: View {
     }
 
     @ViewBuilder private var header: some View {
+        searchButton
+        settingsMenu(duo: false)
+        addMenu(projects: false)
+    }
+
+    private var searchButton: some View {
         Button { showSearch = true } label: {
             Image(systemName: "magnifyingglass")
         }
         .accessibilityIdentifier("workspaceSearch")
         .accessibilityLabel("Search")
+        .frame(minWidth: 44, minHeight: 44)
+    }
+
+    private func settingsMenu(duo: Bool) -> some View {
         Menu {
             if activeProjects.contains(where: { $0.id.uuidString == pinnedID }) &&
                 ModuleStore.load().items.contains(where: { $0.id == .projects && $0.enabled }) {
@@ -415,16 +452,24 @@ struct WorkspaceHome: View {
             Button("Workspace settings", systemImage: "slider.horizontal.3") { showModuleSettings = true }
                 .accessibilityIdentifier("workspaceSettings")
         } label: {
-            Image(systemName: "ellipsis")
+            Image(systemName: duo ? "slider.horizontal.3" : "ellipsis")
+                .frame(minWidth: 44, minHeight: 44)
         }
         .accessibilityIdentifier("workspaceMenu")
-        .accessibilityLabel("More")
+        .accessibilityLabel(duo ? "Workspace options" : "More")
+    }
+
+    private func addMenu(projects: Bool) -> some View {
         Menu {
+            if projects {
+                Button("New project", systemImage: "folder.badge.plus") { workspace.editor = .project() }
+                    .accessibilityIdentifier("newProject")
+            }
             Button("New workspace", systemImage: "square.grid.2x2") { starter = ""; creatingWorkspace = true }
                 .accessibilityIdentifier("newWorkspace")
             Button("New task", systemImage: "checkmark.circle") { workspace.editor = .task() }
         } label: {
-            Image(systemName: "plus")
+            Image(systemName: "plus").frame(minWidth: 44, minHeight: 44)
         }
         .accessibilityLabel("Add")
     }
@@ -807,14 +852,48 @@ struct ModuleSettings: View {
 }
 
 struct ProjectsHome: View {
+    var embedded = false
+    var close: (() -> Void)?
+    @Environment(\.usesVerticalToolbar) private var duo
     @Environment(\.records) private var data
     @Environment(Workspace.self) private var workspace
     @State private var search = ""
     @State private var lane: ProjectLane?
 
     var body: some View {
+        if embedded {
+            content.padding(.horizontal, 20)
+        } else {
+            content
+                .navigationTitle(duo ? "" : "Projects")
+                .searchable(text: $search, prompt: "Projects")
+                .toolbar {
+                    if let close {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("Back to Workspace", systemImage: "chevron.backward", action: close)
+                        }
+                    } else if !duo {
+                        ToolbarItem(placement: .topBarLeading) { filterMenu }
+                    }
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("New project", systemImage: "plus") { workspace.editor = .project() }
+                            .accessibilityIdentifier("newProject")
+                    }
+                }
+        }
+    }
+
+    private var content: some View {
         let visible = ProjectLane.allCases.filter { lane == nil || lane == $0 }
-        List {
+        return List {
+            if embedded || duo {
+                AdaptiveHeader {
+                    Text("Projects").font(CommandDesign.pageTitle).accessibilityAddTraits(.isHeader)
+                } action: { filterMenu }
+                .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 4, trailing: 0))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            }
             if data.projects.isEmpty {
                 ContentUnavailableView("No projects", systemImage: "folder",
                                        description: Text("A project holds the tasks, milestones, and notes for one outcome."))
@@ -827,7 +906,7 @@ struct ProjectsHome: View {
                     Section(item.name) {
                         ForEach(rows) { project in
                             NavigationLink { ProjectDetailView(project: project) } label: {
-                                ProjectCard(project: project)
+                                ProjectCard(project: project, spacious: embedded || duo)
                             }
                             .accessibilityIdentifier("openProject \(project.title)")
                         }
@@ -842,33 +921,32 @@ struct ProjectsHome: View {
             }
         }
         .commandScreen()
-        .navigationTitle("Projects")
-        .searchable(text: $search, prompt: "Projects")
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Menu {
-                    Button("All projects") { lane = nil }.accessibilityIdentifier("filterAll")
-                    Button("Strategic") { lane = .strategic }.accessibilityIdentifier("filterStrategic")
-                    Button("Active") { lane = .active }.accessibilityIdentifier("filterActive")
-                    Button("Paused") { lane = .paused }.accessibilityIdentifier("filterPaused")
-                    Button("Someday") { lane = .someday }.accessibilityIdentifier("filterSomeday")
-                    Button("Completed") { lane = .completed }.accessibilityIdentifier("filterCompleted")
-                } label: {
-                    Label("Filter", systemImage: "line.3.horizontal.decrease.circle")
-                }
-                .accessibilityIdentifier("projectFilter")
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button("New project", systemImage: "plus") { workspace.editor = .project() }
-                    .accessibilityIdentifier("newProject")
+    }
+
+    private var filterMenu: some View {
+        Menu {
+            Button("All projects") { lane = nil }.accessibilityIdentifier("filterAll")
+            Button("Strategic") { lane = .strategic }.accessibilityIdentifier("filterStrategic")
+            Button("Active") { lane = .active }.accessibilityIdentifier("filterActive")
+            Button("Paused") { lane = .paused }.accessibilityIdentifier("filterPaused")
+            Button("Someday") { lane = .someday }.accessibilityIdentifier("filterSomeday")
+            Button("Completed") { lane = .completed }.accessibilityIdentifier("filterCompleted")
+        } label: {
+            if embedded || duo {
+                Label(lane?.name ?? "All", systemImage: "line.3.horizontal.decrease.circle")
+                    .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+            } else {
+                Label("Filter", systemImage: "line.3.horizontal.decrease.circle")
             }
         }
+        .accessibilityIdentifier("projectFilter")
     }
 }
 
 struct ProjectCard: View {
     @Environment(\.records) private var data
     let project: Project
+    var spacious = false
     var body: some View {
         let tasks = data.tasks.filter { $0.project?.id == project.id }
         let measure = ProjectBoard.measure(tasks: tasks, milestones: project.milestones)
@@ -883,23 +961,45 @@ struct ProjectCard: View {
                     .frame(width: 38, height: 38)
                     .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 11))
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(project.title).fontWeight(.medium)
-                    .foregroundStyle(project.status == .active ? Color.primary : Color.secondary)
-                Label(project.status == .active ? (project.area?.name ?? "Unassigned") : project.status.name,
-                      systemImage: statusSymbol(project))
-                    .font(.caption).foregroundStyle(.secondary)
-                if measure.taskCount > 0 {
-                    Text("\(measure.doneTasks) of \(measure.taskCount) tasks").font(.caption).foregroundStyle(.secondary)
-                    ProgressView(value: measure.taskProgress ?? 0).tint(project.area?.tint ?? .command)
+            if spacious {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text(project.title).font(.headline).fixedSize(horizontal: false, vertical: true)
+                    Text(project.status == .active ? (project.area?.name ?? "Unassigned") : project.status.name)
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    if measure.taskCount > 0 {
+                        ProgressView(value: measure.taskProgress ?? 0).tint(project.area?.tint ?? .command)
+                            .padding(.top, 4)
+                    }
+                    Text([measure.taskCount == 0 ? "No tasks yet" : "\(measure.doneTasks) of \(measure.taskCount) \(measure.taskCount == 1 ? "task" : "tasks")",
+                          measure.milestoneCount > 0 ? "\(measure.doneMilestones) of \(measure.milestoneCount) milestones" : nil]
+                        .compactMap { $0 }.joined(separator: "   ·   "))
+                        .font(.caption).foregroundStyle(.secondary)
+                    if let next {
+                        Label(next.title, systemImage: "arrow.right.circle")
+                            .labelStyle(.titleAndIcon).font(.subheadline)
+                            .accessibilityLabel("Next, \(next.title)")
+                    }
                 }
-                if measure.milestoneCount > 0 {
-                    Text("\(measure.doneMilestones) of \(measure.milestoneCount) milestones").font(.caption).foregroundStyle(.secondary)
-                }
-                if let next {
-                    Text("Next · \(next.title)").font(.caption)
-                } else if measure.taskCount == 0 {
-                    Text("No tasks yet").font(.caption).foregroundStyle(.secondary)
+                .padding(.vertical, 8)
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(project.title).fontWeight(.medium)
+                        .foregroundStyle(project.status == .active ? Color.primary : Color.secondary)
+                    Label(project.status == .active ? (project.area?.name ?? "Unassigned") : project.status.name,
+                          systemImage: statusSymbol(project))
+                        .font(.caption).foregroundStyle(.secondary)
+                    if measure.taskCount > 0 {
+                        Text("\(measure.doneTasks) of \(measure.taskCount) tasks").font(.caption).foregroundStyle(.secondary)
+                        ProgressView(value: measure.taskProgress ?? 0).tint(project.area?.tint ?? .command)
+                    }
+                    if measure.milestoneCount > 0 {
+                        Text("\(measure.doneMilestones) of \(measure.milestoneCount) milestones").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let next {
+                        Text("Next · \(next.title)").font(.caption)
+                    } else if measure.taskCount == 0 {
+                        Text("No tasks yet").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
         }

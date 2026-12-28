@@ -34,6 +34,7 @@ struct WorkspaceHome: View {
     @State private var showModuleSettings = false
     @State private var creatingWorkspace = false
     @State private var showSearch = false
+    @State private var trainingOpen = false
 
     var body: some View {
         let _ = workspace.now
@@ -64,6 +65,15 @@ struct WorkspaceHome: View {
                 }
             } else if verticalBars { duo(modules, folders, pinned) } else { standard(modules, folders, pinned) }
         }
+        .navigationDestination(isPresented: $trainingOpen) { TrainingHome() }
+        #if DEBUG
+        .task {
+            if AppLaunch.storeName.hasPrefix("UITest-"), ProcessInfo.processInfo.environment["COMMAND_TRAINING"] != nil {
+                try? await Task.sleep(for: .seconds(1))
+                trainingOpen = true
+            }
+        }
+        #endif
         .sheet(item: $recentEntry) { entry in
             if let hub = data.hubs.first(where: { $0.id == entry.workspaceID }) {
                 NavigationStack { CustomEntryEditor(hub: hub, entry: entry) }
@@ -155,7 +165,10 @@ struct WorkspaceHome: View {
                                         settingsMenu(duo: true)
                                     }
                                     ForEach(modules) { id in
-                                        Button { selection = .module(id) } label: {
+                                        Button {
+                                        if id == .training { trainingOpen = true }
+                                        else { selection = .module(id) }
+                                    } label: {
                                             duoRow(id.title, id.symbol, id.tint, status(id), split && current == .module(id))
                                         }.buttonStyle(.pressed)
                                     }
@@ -1552,141 +1565,6 @@ private struct SlotDraft: Identifiable {
     var exerciseID: UUID?
 }
 
-struct TrainingHome: View {
-    @Environment(\.records) private var data
-    @Environment(Workspace.self) private var workspace
-    @State private var creating = false
-    @State private var matching: ImportedWorkout?
-
-    var body: some View {
-        let imported = HealthMath.deduped(workspace.health.reading.workouts)
-        let week = ActivityMath.summarize(programs: data.programs.map(\.weekdays), logged: data.workouts.map(\.start), imported: imported, interval: data.now.week)
-        let _ = workspace.health.revision
-        List {
-            if data.programs.isEmpty && data.workouts.isEmpty && imported.isEmpty {
-                ContentUnavailableView("No programs", systemImage: "dumbbell",
-                                       description: Text("Add a workout you repeat. Logging it puts that hour on the plan."))
-            }
-            if !week.line.isEmpty {
-                Section { Text(week.line).font(.footnote).foregroundStyle(.secondary) }
-            }
-            if !data.programs.isEmpty {
-                Section("Programs") {
-                    ForEach(data.programs) { program in
-                        NavigationLink(program.name) { ProgramDetail(program: program) }
-                    }
-                }
-            }
-            if !data.workouts.isEmpty {
-                Section("Sessions") {
-                    ForEach(data.workouts.prefix(8)) { session in
-                        NavigationLink(session.title) { SessionLog(session: session) }
-                    }
-                }
-            }
-            if !imported.isEmpty {
-                Section("Apple Health") {
-                    ForEach(imported) { workout in
-                        healthRow(workout)
-                    }
-                }
-            }
-            if !data.marks.isEmpty {
-                Section("Personal records") {
-                    ForEach(data.marks) { mark in
-                        let exercise = data.exercises.first { $0.id == mark.exerciseID }
-                        LabeledContent(exercise?.name ?? "Exercise", value: "\(mark.value.formatted()) \(exercise?.unit.name ?? "")")
-                    }
-                }
-            }
-        }
-        .navigationTitle("Training")
-        .commandScreen()
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button("New program", systemImage: "plus") { creating = true }
-                    .accessibilityIdentifier("newProgram")
-            }
-        }
-        .sheet(isPresented: $creating) {
-            NavigationStack { ProgramEditor(program: nil) }
-        }
-        .confirmationDialog("Match this workout?", isPresented: Binding(get: { matching != nil }, set: { if !$0 { matching = nil } }), titleVisibility: .visible) {
-            if let matching {
-                ForEach(candidates(matching)) { program in
-                    Button("Match to \(program.name)") { workspace.health.confirm(matching, program: program.id) }
-                }
-                Button("Keep separate") { workspace.health.keepSeparate(matching) }
-            }
-        } message: {
-            Text("Matching records the choice only. Sets, reps, and weight stay on workouts you log yourself.")
-        }
-    }
-
-    private func healthRow(_ workout: ImportedWorkout) -> some View {
-        let link = workspace.health.decision(workout, programs: data.programs)
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(workout.title)
-            Text("\(workout.start.formatted(.dateTime.month().day().hour().minute())) · \(workout.source) · \(Metrics.duration(max(1, Int(workout.end.timeIntervalSince(workout.start) / 60))))")
-                .font(.footnote).foregroundStyle(.secondary)
-            switch link {
-            case .linked(let id):
-                Text("Matched to \(data.programs.first { $0.id == id }?.name ?? "a program")").font(.footnote)
-            case .planned, .choose:
-                Button("Match") { matching = workout }.accessibilityIdentifier("match \(workout.id)")
-            case .duplicate, .separate:
-                EmptyView()
-            }
-        }
-    }
-
-    private func candidates(_ workout: ImportedWorkout) -> [TrainingProgram] {
-        switch workspace.health.decision(workout, programs: data.programs) {
-        case .planned(let id): data.programs.filter { $0.id == id }
-        case .choose(let ids): data.programs.filter { ids.contains($0.id) }
-        default: []
-        }
-    }
-}
-
-struct ProgramDetail: View {
-    @Environment(\.records) private var data
-    @Environment(Workspace.self) private var workspace
-    let program: TrainingProgram
-    @State private var editing = false
-    @State private var logged: WorkoutSession?
-
-    var body: some View {
-        List {
-            if !program.goal.isEmpty {
-                Text(program.goal).foregroundStyle(.secondary)
-            }
-            Section("Exercises") {
-                if program.slots.isEmpty {
-                    Text("Add exercises from Edit.").foregroundStyle(.secondary)
-                }
-                ForEach(program.slots) { slot in
-                    let exercise = data.exercises.first { $0.id == slot.exerciseID }
-                    LabeledContent(exercise?.name ?? "Exercise", value: "\(slot.sets) × \(slot.reps)")
-                }
-            }
-            Section {
-                Button("Log this workout") { logged = workspace.logWorkout(program) }
-                    .accessibilityIdentifier("logWorkout")
-            } footer: {
-                Text("A one-hour block is added to the plan. The sets stay with this session.")
-            }
-        }
-        .navigationTitle(program.name)
-        .commandScreen()
-        .toolbar { Button("Edit") { editing = true } }
-        .sheet(isPresented: $editing) { NavigationStack { ProgramEditor(program: program) } }
-        .navigationDestination(isPresented: Binding(get: { logged != nil }, set: { if !$0 { logged = nil } })) {
-            if let logged { SessionLog(session: logged) }
-        }
-    }
-}
-
 struct ProgramEditor: View {
     @Environment(Workspace.self) private var workspace
     @Environment(\.records) private var data
@@ -1704,14 +1582,14 @@ struct ProgramEditor: View {
     @State private var exerciseReps = 8
     @State private var exerciseUnit = LoadUnit.pounds
 
-    init(program: TrainingProgram?) {
+    init(program: TrainingProgram?, template: String = "", movements: [String] = []) {
         self.program = program
-        _name = State(initialValue: program?.name ?? "")
+        _name = State(initialValue: program?.name ?? template)
         _goal = State(initialValue: program?.goal ?? "")
         _weekdays = State(initialValue: program?.weekdays ?? 0)
         _startMinutes = State(initialValue: program?.startMinutes ?? 18 * 60)
         _area = State(initialValue: program?.area)
-        _slots = State(initialValue: [])
+        _slots = State(initialValue: movements.map { SlotDraft(name: $0, sets: 3, reps: 8, unit: .pounds) })
     }
 
     var body: some View {
@@ -1788,7 +1666,7 @@ struct ProgramEditor: View {
                 existing.name = trimmed
                 existing.unit = draft.unit
                 exercise = existing
-            } else if let match = data.exercises.first(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            } else if let match = data.exercises.first(where: { $0.unit == draft.unit && $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) {
                 exercise = match
             } else {
                 exercise = Exercise(trimmed, unit: draft.unit)
@@ -1796,76 +1674,7 @@ struct ProgramEditor: View {
             }
             return ExerciseSlot(exerciseID: exercise.id, sets: max(1, draft.sets), reps: max(0, draft.reps))
         }
-        workspace.save()
-        dismiss()
-    }
-}
-
-struct SessionLog: View {
-    @Environment(\.records) private var data
-    @Environment(Workspace.self) private var workspace
-    @Environment(\.dismiss) private var dismiss
-    let session: WorkoutSession
-    @State private var exerciseName = ""
-
-    var body: some View {
-        let rows = data.sets.filter { $0.sessionID == session.id }
-        List {
-            Section {
-                Text(session.start.formatted(date: .abbreviated, time: .shortened))
-                    .foregroundStyle(.secondary)
-                ForEach(rows) { set in
-                    SetEditor(set: set, name: data.exercises.first { $0.id == set.exerciseID }?.name ?? "Exercise",
-                              unit: data.exercises.first { $0.id == set.exerciseID }?.unit.name ?? "lb")
-                }
-            }
-            Section {
-                TextField("Exercise", text: $exerciseName)
-                Button("Add set") {
-                    let trimmed = exerciseName.trimmed
-                    guard !trimmed.isEmpty else { return }
-                    let exercise = data.exercises.first { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame } ?? Exercise(trimmed)
-                    if exercise.modelContext == nil { workspace.context.insert(exercise) }
-                    workspace.context.insert(WorkoutSet(sessionID: session.id, exerciseID: exercise.id, reps: 8))
-                    exerciseName = ""
-                    workspace.save()
-                }
-                Button("Finish") {
-                    session.end = .now
-                    workspace.save()
-                    dismiss()
-                }
-            }
-        }
-        .navigationTitle(session.title)
-        .commandScreen()
-    }
-}
-
-private struct SetEditor: View {
-    @Environment(Workspace.self) private var workspace
-    @Environment(\.records) private var data
-    @Bindable var set: WorkoutSet
-    let name: String
-    let unit: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(name).font(.subheadline.weight(.semibold))
-            HStack {
-                TextField(unit, value: $set.weight, format: .number)
-                    .keyboardType(.decimalPad)
-                    .frame(maxWidth: 72)
-                Stepper("\(set.reps)", value: $set.reps, in: 0...300)
-                Toggle("Done", isOn: $set.completed).labelsHidden()
-                    .accessibilityLabel("Done \(name)")
-            }
-            .font(.subheadline)
-        }
-        .onChange(of: set.completed) {
-            TrainingPlan.noteRecord(set, among: data.marks, in: workspace.context)
-            workspace.save()
-        }
+        if workspace.save() { dismiss() }
     }
 }
 

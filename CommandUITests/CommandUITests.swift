@@ -923,6 +923,7 @@ import XCTest
         let training = app.buttons["openModule training"]
         XCTAssertTrue(training.waitForExistence(timeout: 10))
         training.tap()
+        app.buttons["trainingHealth"].tap()
         let match = app.buttons["match sample-run"]
         XCTAssertTrue(match.waitForExistence(timeout: 10))
         snapshot("Five minutes late")
@@ -1061,8 +1062,8 @@ import XCTest
         let status = app.staticTexts["healthStatus"]
         XCTAssertTrue(status.waitForExistence(timeout: 5))
         XCTAssertFalse(status.label.localizedLowercase.contains("granted"))
-        let note = app.staticTexts["Limiqo refreshes data from Apple Health when you open the app."]
-        if !note.exists { app.swipeUp() }
+        let note = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Limiqo refreshes data from Apple Health when you open the app.")).firstMatch
+        for _ in 0..<3 where !note.exists { app.swipeUp() }
         XCTAssertTrue(note.waitForExistence(timeout: 3))
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "SDK")).firstMatch.exists)
         app.navigationBars["Integrations"].buttons.firstMatch.tap()
@@ -1071,8 +1072,7 @@ import XCTest
         let training = app.buttons["openModule training"]
         XCTAssertTrue(training.waitForExistence(timeout: 8))
         training.tap()
-        XCTAssertTrue(app.staticTexts["Apple Health"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Sample")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["trainingHealth"].waitForExistence(timeout: 5))
         app.buttons["newProgram"].tap()
         let name = app.textFields["programTitle"]
         XCTAssertTrue(name.waitForExistence(timeout: 5))
@@ -1085,6 +1085,7 @@ import XCTest
             if toggle.exists { turnOn(toggle) }
         }
         app.buttons["save"].tap()
+        app.buttons["trainingHealth"].tap()
         let match = app.buttons["match sample-run"]
         XCTAssertTrue(match.waitForExistence(timeout: 8))
         match.tap()
@@ -1139,5 +1140,31 @@ extension CommandUITests {
         app.buttons["calendarConnect"].tap()
         XCTAssertTrue(app.buttons["calendarRefresh"].waitForExistence(timeout: 8))
         XCTAssertEqual(calendar.label, "All calendars hidden")
+    }
+}
+
+extension CommandUITests {
+    func testFreestyleAndPastWorkout() {
+        let tab = app.tabBars.buttons["Workspace"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 45))
+        tab.tap()
+        app.buttons["openModule training"].tap()
+        app.buttons["startWorkout"].tap()
+        app.buttons["Start without a routine"].tap()
+        app.buttons["addExercise"].tap()
+        app.textFields["exerciseName"].tap()
+        app.textFields["exerciseName"].typeText("Press")
+        app.buttons["confirmExercise"].tap()
+        app.buttons["Set 1 done"].tap()
+        XCTAssertTrue(app.buttons["Skip"].waitForExistence(timeout: 5))
+        app.buttons["+15s"].tap()
+        app.buttons["Skip"].tap()
+        app.buttons["Minimize"].tap()
+        app.buttons["startWorkout"].tap()
+        app.buttons["finishSession"].tap()
+        XCTAssertTrue(app.staticTexts["Freestyle"].waitForExistence(timeout: 6))
+        app.buttons["Log past workout"].tap()
+        app.buttons["finishSession"].tap()
+        XCTAssertTrue(app.staticTexts["Workout"].waitForExistence(timeout: 6))
     }
 }

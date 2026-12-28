@@ -1635,3 +1635,37 @@ extension PlanningTests {
         XCTAssertEqual(daily.taskIDs, [original.id])
     }
 }
+
+extension PlanningTests {
+    @MainActor func testTrainingPastSessionAndHealthLink() throws {
+        let schema = Schema([LifeArea.self, TaskItem.self, ScheduleBlock.self, Exercise.self, TrainingProgram.self,
+                             WorkoutSession.self, WorkoutSet.self, PersonalRecord.self])
+        let store = try ModelContainer(for: schema, configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+        let context = store.mainContext
+        let workspace = Workspace(context)
+        var draft = SessionDraft(title: "Evening lift", start: Date().days(-1), minutes: 37, past: true)
+        draft.movements = [.init(name: "Bench press", unit: .pounds, rows: [.init(weight: 100, done: true), .init(weight: 120, done: true), .init(weight: 150)])]
+        XCTAssertTrue(draft.commit(workspace, Records()))
+        let saved = try XCTUnwrap(context.fetch(FetchDescriptor<WorkoutSession>()).first)
+        let block = try XCTUnwrap(context.fetch(FetchDescriptor<ScheduleBlock>()).first)
+        XCTAssertEqual(saved.blockID, block.id)
+        XCTAssertEqual(saved.end.timeIntervalSince(saved.start), 2220)
+        XCTAssertEqual(try context.fetch(FetchDescriptor<PersonalRecord>()).map(\.value), [120])
+        let sample = ImportedWorkout(id: "watch", title: "Lift", source: "Watch", start: saved.start, end: saved.end)
+        let link = try JSONEncoder().encode([sample.id: saved.id])
+        XCTAssertTrue(WorkoutLinks.unique([sample], Records(workouts: [saved]), link).isEmpty)
+        XCTAssertEqual(WorkoutLinks.unique([sample], Records(), link), [sample])
+        draft.start = Date()
+        XCTAssertFalse(draft.commit(workspace, Records()))
+    }
+
+    func testLiveDraftRestoresPauseAndSets() throws {
+        var draft = SessionDraft(start: now)
+        draft.paused = now.addingTimeInterval(150)
+        draft.breakTime = 30
+        draft.movements = [.init(name: "Row", unit: .kilograms)]
+        let restored = try JSONDecoder().decode(SessionDraft.self, from: JSONEncoder().encode(draft))
+        XCTAssertEqual(restored, draft)
+        XCTAssertEqual(restored.elapsed(now.addingTimeInterval(600)), 120)
+    }
+}

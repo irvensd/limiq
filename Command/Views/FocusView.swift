@@ -218,8 +218,7 @@ struct IntegrationsView: View {
                     .accessibilityIdentifier("health.\(line.id)")
             }
         } footer: {
-            Text("Read only. Choose what to share in Apple Health.")
-            Text(HealthAccess.backgroundNote)
+            Text("Read only. Choose what to share in Apple Health.\n\(HealthAccess.backgroundNote)")
         }
     }
 

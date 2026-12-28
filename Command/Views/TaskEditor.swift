@@ -226,6 +226,7 @@ struct CaptureView: View {
     @Environment(\.records) private var data
     @Environment(\.dynamicTypeSize) private var size
     @State private var text = ""
+    @State private var capturedWorkout: SessionDraft?
     @State private var kind = CaptureKind.task
     @State private var savedID: UUID?
     @State private var position = ScrollPosition(edge: .top)
@@ -371,6 +372,10 @@ struct CaptureView: View {
                 let template = starts.first { $0.kind == lane }
                 if template?.enabled != false {
                     Button {
+                        if lane == .workout && text.trimmed.isEmpty {
+                            capturedWorkout = SessionDraft(title: "Workout", start: Date().addingTimeInterval(-3600), past: true)
+                            return
+                        }
                         kind = lane
                         if let template {
                             if !text.isEmpty && !text.hasSuffix("\n") { text += "\n" }
@@ -461,6 +466,13 @@ struct CaptureView: View {
         .scrollDismissesKeyboard(.immediately)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItemGroup(placement: .topBarTrailing) { captureHeader } }
+        .fullScreenCover(item: $capturedWorkout) { draft in
+            SessionComposer(draft: draft, fromCapture: true, area: area) {
+                text = ""
+                due = nil
+                workspace.feedback += 1
+            }
+        }
         .onChange(of: expandedID) { _, id in
             if let id { position.scrollTo(id: id, anchor: .center) }
         }
@@ -636,6 +648,10 @@ struct CaptureView: View {
             }
             ForEach(templates) { start in
                 Button {
+                    if start.kind == .workout && text.trimmed.isEmpty {
+                        capturedWorkout = SessionDraft(title: "Workout", start: Date().addingTimeInterval(-3600), past: true)
+                        return
+                    }
                     kind = start.kind
                     if !text.isEmpty && !text.hasSuffix("\n") { text += "\n" }
                     text += start.draft
@@ -784,6 +800,11 @@ struct CaptureView: View {
         let chosen = lane ?? kind
         let title = text.trimmed
         guard !title.isEmpty else { return }
+        if chosen == .workout {
+            focused = false
+            capturedWorkout = SessionDraft(title: title, start: Date().addingTimeInterval(-3600), past: true)
+            return
+        }
         let item = InboxItem(title, kind: chosen)
         item.area = area
         if workspace.capture(item, due: due) {

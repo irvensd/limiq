@@ -26,10 +26,11 @@ struct ReviewView: View {
                           refreshed: health.reading.refreshed, revision: health.revision, retry: retry)
     }
 
+    @AppStorage(WorkoutLinks.key) private var links = Data()
     private var imported: [ImportedWorkout] {
         guard key.enabled else { return [] }
-        if offset == 0 { return workspace.health.reading.workouts }
-        return loaded == key ? history ?? [] : []
+        let source = offset == 0 ? workspace.health.reading.workouts : (loaded == key ? history ?? [] : [])
+        return WorkoutLinks.unique(source, data, links)
     }
 
     private var loading: Bool { key.enabled && offset < 0 && loaded != key }

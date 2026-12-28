@@ -31,6 +31,7 @@ struct TodayView: View {
     #endif
     @State private var showBriefing = false
     @State private var showCapacity = false
+    @State private var showTraining = false
     @State private var showSearch = false
     @State private var attention = true
     @State private var route: LifeTarget?
@@ -73,6 +74,7 @@ struct TodayView: View {
                     Button("All tasks", systemImage: "checklist") { showLibrary = true }
                     Button("Daily briefing", systemImage: "list.bullet.rectangle") { showBriefing = true }
                         .accessibilityIdentifier("dailyBriefing")
+                    Button("Training", systemImage: "dumbbell") { showTraining = true }
                     Button("Available time", systemImage: "clock") { showCapacity = true }
                         .accessibilityIdentifier("openTime")
                     Divider()
@@ -85,6 +87,7 @@ struct TodayView: View {
         }
         .navigationDestination(isPresented: $showLibrary) { TaskLibrary() }
         .navigationDestination(isPresented: $showBriefing) { DailyBriefingView() }
+        .navigationDestination(isPresented: $showTraining) { TrainingHome() }
         .navigationDestination(isPresented: $showCapacity) { DayCapacityView() }
         .navigationDestination(isPresented: $showSearch) { SearchHome(selectTab: { tab = $0 }) }
         .navigationDestination(item: $route) { RecordPage(target: $0) }

@@ -187,6 +187,32 @@ struct CommandApp: App {
                 }
                 try context.save()
             }
+            if testID != nil, areaCount == 0, ProcessInfo.processInfo.environment["COMMAND_TRAINING"] != nil {
+                let context = store.mainContext
+                let bench = Exercise("Bench press")
+                context.insert(bench)
+                for (name, names) in [("Upper body", ["Bench press", "Dumbbell row", "Shoulder press", "Lat pulldown", "Hammer curl"]), ("Lower body", ["Squat", "Deadlift", "Lunge", "Calf raise"])] {
+                    let routine = TrainingProgram(name)
+                    routine.weekdays = name == "Upper body" ? 9 : 18
+                    for label in names {
+                        let exercise = label == bench.name ? bench : Exercise(label)
+                        if exercise !== bench { context.insert(exercise) }
+                        routine.slots.append(ExerciseSlot(exerciseID: exercise.id, sets: exercise === bench ? 4 : 3, reps: 8))
+                    }
+                    context.insert(routine)
+                }
+                for n in 0..<6 {
+                    let start = Date().days(-7 * n).addingTimeInterval(-5400)
+                    let session = WorkoutSession("Upper body", start: start, end: start.addingTimeInterval(2700))
+                    context.insert(session)
+                    let set = WorkoutSet(sessionID: session.id, exerciseID: bench.id, reps: 8)
+                    set.weight = Double(135 - n * 5)
+                    set.completed = true
+                    context.insert(set)
+                    if n == 0 { context.insert(PersonalRecord(exerciseID: bench.id, value: set.weight, sessionID: session.id)) }
+                }
+                try context.save()
+            }
             if testID != nil, let state = ProcessInfo.processInfo.environment["COMMAND_WORKSPACE"] {
                 let ids: [ModuleID] = [.projects, .goals, .routines, .notes]
                 ModuleStore.save(ModuleLayout(items: (ids + [.training]).map {

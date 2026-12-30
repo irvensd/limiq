@@ -1229,3 +1229,18 @@ extension CommandUITests {
         XCTAssertTrue(empty.waitForExistence(timeout: 15))
     }
 }
+
+extension CommandUITests {
+    func testTrainingOverviewScroll() {
+        app.terminate()
+        app.launchEnvironment["COMMAND_STARTER_TAB"] = "1"
+        app.launchEnvironment["COMMAND_TRAINING"] = "Training"
+        app.launch()
+        let start = app.buttons["startWorkout"]
+        XCTAssertTrue(start.waitForExistence(timeout: 35))
+        let point = start.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        point.press(forDuration: 0.1, thenDragTo: point.withOffset(CGVector(dx: 0, dy: -200)))
+        snapshot("Training scrolled")
+        XCTAssertTrue(app.buttons["Workout calendar"].waitForExistence(timeout: 8))
+    }
+}

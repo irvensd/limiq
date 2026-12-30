@@ -215,7 +215,7 @@ struct WorkspaceHome: View {
                                     }.frame(minHeight: 60)
                                     recentSection(modules: modules, pinned: pin)
                                 }
-                            }.padding(.horizontal, 24).padding(.vertical, 18)
+                            }.padding(.leading, 20).padding(.trailing, split ? 18 : 12).padding(.vertical, 18)
                         }
                         .frame(width: split ? bounds.size.width * 0.41 : nil)
                         if split {
@@ -251,15 +251,23 @@ struct WorkspaceHome: View {
     }
 
     private func duoRow(_ title: String, _ symbol: String, _ tint: Color, _ detail: String, _ selected: Bool) -> some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 10) {
             Image(systemName: symbol).foregroundStyle(tint).frame(width: 24)
-            AdaptiveHeader { Text(title).foregroundStyle(.primary) } action: {
+            AdaptiveHeader {
+                Text(title).fontWeight(selected ? .semibold : .regular).foregroundStyle(.primary)
+            } action: {
                 Text(detail).font(.subheadline).foregroundStyle(Color.commandSecondary)
             }
-            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-        }.foregroundStyle(.primary).frame(minHeight: 55).contentShape(Rectangle())
-            .background(selected ? Color.command.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(alignment: .bottom) { Divider().padding(.leading, 38) }
+            Image(systemName: selected ? "checkmark" : "chevron.right")
+                .font(.caption.bold()).foregroundStyle(selected ? Color.command : Color.secondary)
+                .frame(width: 16)
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 52)
+        .contentShape(Rectangle())
+        .background(selected ? Color(uiColor: .tertiarySystemFill) : .clear, in: RoundedRectangle(cornerRadius: 14))
+        .padding(.vertical, 2)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func pinSummary(_ project: Project, _ split: Bool, _ current: Selection?) -> some View {
@@ -907,7 +915,7 @@ struct ProjectsHome: View {
 
     var body: some View {
         if embedded {
-            content.padding(.horizontal, 20)
+            content.padding(.leading, 16).safeAreaPadding(.trailing, 8).background(Color(uiColor: .systemGroupedBackground))
         } else {
             content
                 .navigationTitle(duo ? "" : "Projects")

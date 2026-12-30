@@ -319,6 +319,7 @@ struct CommandApp: App {
         WindowGroup {
             if let container, let workspace {
                 CommandTabs()
+                    .scrollIndicators(.hidden, axes: .vertical)
                     .environment(workspace)
                     .modelContainer(container)
                     .tint(.command)

@@ -260,9 +260,9 @@ struct ProjectSummary: View {
       + projects.compactMap { $0.details.deadline }
     let progress = Double(done) / Double(max(tasks.count, 1))
     VStack(alignment: .leading, spacing: 12) {
-      Text("\(projects.count) active projects").foregroundStyle(.secondary)
+      Text("\(projects.count) active \(projects.count == 1 ? "project" : "projects")").foregroundStyle(.secondary)
       HStack {
-        Text("\(done) of \(tasks.count) tasks").font(.title3.weight(.semibold))
+        Text("\(done) of \(tasks.count) \(tasks.count == 1 ? "task" : "tasks")").font(.title3.weight(.semibold))
         Spacer()
         Text(progress, format: .percent.precision(.fractionLength(0))).font(.title.bold())
           .foregroundStyle(Color.command)

@@ -511,18 +511,23 @@ struct TrainingHome: View {
     #endif
   }
 
+  @Environment(\.usesVerticalToolbar) private var duo
+
   private func content(wide: Bool) -> some View {
     HStack(spacing: 0) {
       if wide {
         List {
           Text("Your workouts").font(.title2.bold())
           forPages
-        }.padding(.trailing, 18).frame(width: 300)
+        }
+        .contentMargins(.horizontal, 16, for: .scrollContent)
+        .contentMargins(.top, 16, for: .scrollContent)
+        .frame(width: 280)
         Divider()
       }
       List {
         VStack(alignment: .leading, spacing: 12) {
-          if page != "Training" {
+          if !wide && page != "Training" {
             Button("Overview", systemImage: "chevron.left") { page = "Training" }
           }
           HStack {
@@ -535,7 +540,7 @@ struct TrainingHome: View {
                 .accessibilityIdentifier("trainingHealth")
             }
           }.labelStyle(.iconOnly)
-        }.buttonStyle(.borderless).listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+        }.buttonStyle(.borderless).listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
         switch page {
         case "Progress": progress
         case "Apple Health": health
@@ -559,8 +564,11 @@ struct TrainingHome: View {
           history(limit: 2)
           if !wide { Section { forPages } }
         }
-      }.listSectionSpacing(18).padding(.horizontal, wide ? 24 : 0)
-    }
+      }.listSectionSpacing(18)
+        .padding(.leading, wide ? 16 : 0)
+        .safeAreaPadding(.trailing, duo ? 8 : 0)
+        .contentMargins(.top, duo ? 14 : nil, for: .scrollContent)
+    }.background(Color(uiColor: .systemGroupedBackground))
   }
 
   private var forPages: some View {
@@ -576,6 +584,7 @@ struct TrainingHome: View {
         )
         .foregroundStyle(page == name ? Color.command : Color.primary).frame(minHeight: 36)
       }
+      .listRowBackground(duo && page == name ? Color(uiColor: .tertiarySystemFill) : Color(uiColor: .secondarySystemGroupedBackground))
     }
   }
 
@@ -618,7 +627,7 @@ struct TrainingHome: View {
             Text(day.formatted(.dateTime.weekday(.narrow))).font(.caption)
             ZStack {
               Circle().fill(
-                done ? Color.command : Color(uiColor: .secondarySystemGroupedBackground))
+                done ? Color.command : Color(uiColor: duo ? .systemGroupedBackground : .secondarySystemGroupedBackground))
               if done {
                 Image(systemName: "checkmark").foregroundStyle(Color(uiColor: .systemBackground))
               } else {
@@ -634,7 +643,10 @@ struct TrainingHome: View {
         if let active { session = active } else { page = "Start workout" }
       }.accessibilityIdentifier("startWorkout")
       pastButton
-    }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+    }
+    .padding(duo ? 14 : 0)
+    .listRowBackground(duo ? Color(uiColor: .secondarySystemGroupedBackground) : Color.clear)
+    .listRowInsets(EdgeInsets())
   }
 
   private func start(_ program: TrainingProgram?) {

@@ -97,7 +97,9 @@ struct TodayView: View {
         let routines = data.routines.filter { Routines.occurs($0, on: data.now) }
         let feed = LifeEngine.items(data, moments: data.entryMoments, shared: data.sharedFolders,
                                     announced: ModuleBridge.cards(data, pinnedOnly: true).map(\.status),
-                                    activity: workspace.health.reading.workouts)
+                                    activity: workspace.health.reading.workouts).filter { item in
+            !data.programs.contains { item.id == "training-\($0.id)" && data.occurrence($0, on: data.now) != nil }
+        }
         let featured = brief.planned.isEmpty ? brief.next.first(where: { !$0.allDay }) : nil
         let agenda = personalized ? brief.next : brief.next.filter { $0.id != featured?.id }
         let empty = brief.planned.isEmpty && brief.next.isEmpty
@@ -111,6 +113,7 @@ struct TodayView: View {
             }
             Text("Today").font(CommandDesign.pageTitle)
                 .accessibilityAddTraits(.isHeader).listRowSeparator(.hidden)
+            TodayWorkout()
             if personalized {
                 PersonalBrief(brief: brief, compact: verticalBars && !split)
                     .listRowInsets(EdgeInsets(top: 4, leading: 18, bottom: 6, trailing: 18))

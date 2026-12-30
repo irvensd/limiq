@@ -750,6 +750,7 @@ enum IntegrationPrefs {
 }
 
 protocol HealthReadingSource: AnyObject {
+    func sleep(on day: Date) async -> Double?
     var access: HealthAccess { get }
     var problem: String? { get }
     func requestAccess() async -> HealthAccess
@@ -760,6 +761,7 @@ protocol HealthReadingSource: AnyObject {
 }
 
 extension HealthReadingSource {
+    func sleep(on day: Date) async -> Double? { nil }
     func observe(_ onChange: @escaping @Sendable () -> Void) {}
 }
 
@@ -881,6 +883,11 @@ final class HealthKitSource: HealthReadingSource {
         )
         do { return try await descriptor.result(for: store).first?.quantity.doubleValue(for: unit) }
         catch { await failures.record(error); return nil }
+    }
+
+    func sleep(on day: Date) async -> Double? {
+        let night = HealthMath.overnightWindow(now: day)
+        return await sleepMinutes(from: night.start, to: night.end, failures: ReadFailures())
     }
 
     private func sleepMinutes(from start: Date, to end: Date, failures: ReadFailures) async -> Double? {
@@ -1054,6 +1061,19 @@ final class HealthKitSource: HealthReadingSource {
         usingSample = false
         reading = HealthReading()
         revision += 1
+    }
+
+    func recentSleep(now: Date) async -> [Date:Double] {
+        let current = session
+        var result = [Date:Double]()
+        guard enabled else { return result }
+        for i in 0..<7 {
+            let day = now.days(-i)
+            if usingSample { result[day.day] = [450,411,438,362,472,434,410][i] }
+            else { result[day.day] = await source.sleep(on: day) }
+            guard session == current, enabled, !Task.isCancelled else { return [:] }
+        }
+        return result
     }
 
     func history(in week: DateInterval) async -> [ImportedWorkout]? {

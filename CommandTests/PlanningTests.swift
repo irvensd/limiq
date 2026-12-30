@@ -1669,3 +1669,45 @@ extension PlanningTests {
         XCTAssertEqual(restored.elapsed(now.addingTimeInterval(600)), 120)
     }
 }
+
+extension PlanningTests {
+    @MainActor func testScheduledTrainingIsReplacedByLog() throws {
+        let routine = TrainingProgram("Lift")
+        routine.weekdays = 127
+        routine.repeatStart = now.day
+        routine.repeatEnd = now.day.days(6)
+        routine.durationMinutes = 37
+        routine.advanceMinutes = 15
+        let start = now.day.at(18)
+        var records = Records(programs: [routine], now: now.day.at(10))
+        XCTAssertEqual(records.agenda(now).first?.start, start)
+        XCTAssertEqual(records.agenda(now).first?.end, start.addingTimeInterval(2220))
+        XCTAssertEqual(records.alerts.first?.date, start.addingTimeInterval(-900))
+        XCTAssertTrue(records.agenda(now.days(-1)).isEmpty)
+        XCTAssertTrue(records.agenda(now.days(7)).isEmpty)
+        records.workouts = [WorkoutSession("Lift", start: start, end: start.addingTimeInterval(2220), programID: routine.id)]
+        XCTAssertTrue(records.agenda(now).isEmpty)
+    }
+
+    @MainActor func testCorrectWorkoutReusesBlockAndRecalculatesBest() throws {
+        let schema = Schema([LifeArea.self, TaskItem.self, ScheduleBlock.self, Exercise.self, TrainingProgram.self,
+                             WorkoutSession.self, WorkoutSet.self, PersonalRecord.self])
+        let store = try ModelContainer(for: schema, configurations: [ModelConfiguration(isStoredInMemoryOnly: true)])
+        let c = store.mainContext
+        let workspace = Workspace(c)
+        var draft = SessionDraft(title: "Lift", start: Date().days(-1), minutes: 45, past: true)
+        draft.movements = [.init(name: "Squat", unit: .pounds, rows: [.init(weight: 150, done: true)])]
+        XCTAssertTrue(draft.commit(workspace, Records()))
+        let session = try XCTUnwrap(c.fetch(FetchDescriptor<WorkoutSession>()).first)
+        let block = try XCTUnwrap(c.fetch(FetchDescriptor<ScheduleBlock>()).first)
+        let records = Records(blocks: [block], exercises: try c.fetch(FetchDescriptor<Exercise>()), workouts: [session], sets: try c.fetch(FetchDescriptor<WorkoutSet>()), marks: try c.fetch(FetchDescriptor<PersonalRecord>()))
+        draft.original = session.id
+        draft.minutes = 32
+        draft.movements[0].rows[0].weight = 135
+        XCTAssertTrue(draft.commit(workspace, records))
+        XCTAssertEqual(try c.fetchCount(FetchDescriptor<WorkoutSession>()), 1)
+        XCTAssertEqual(try c.fetchCount(FetchDescriptor<ScheduleBlock>()), 1)
+        XCTAssertEqual(try c.fetch(FetchDescriptor<PersonalRecord>()).map(\.value), [135])
+        XCTAssertEqual(block.end.timeIntervalSince(block.start), 1920)
+    }
+}

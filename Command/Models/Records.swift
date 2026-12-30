@@ -304,6 +304,10 @@ struct ExerciseSlot: Codable, Identifiable, Equatable {
     var name: String
     var goal = ""
     var weekdays = 0
+    var durationMinutes = 45
+    var advanceMinutes = 0
+    var repeatStart: Date?
+    var repeatEnd: Date?
     var startMinutes = 18 * 60
     var area: LifeArea?
     var slots: [ExerciseSlot] = []

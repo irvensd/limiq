@@ -42,7 +42,14 @@ struct Records {
     }
     func agenda(_ day: Date) -> [Commitment] {
         let interval = DateInterval(start: day.day, end: day.day.days(1))
-        return schedule.filter { interval.overlaps($0.start, $0.end) }
+        let planned = programs.compactMap { occurrence($0, on: day) }
+        return (schedule.filter { interval.overlaps($0.start, $0.end) } + planned).sorted { $0.start < $1.start }
+    }
+    func occurrence(_ program: TrainingProgram, on day: Date) -> Commitment? {
+        guard program.weekdays != 0, program.area?.archived != true,
+              !workouts.contains(where: { $0.start.day == day.day && $0.programID == program.id }),
+              let start = TrainingPlan.nextStart(program, after: day.day.addingTimeInterval(-1)), start.day == day.day else { return nil }
+        return Commitment(id: "training-\(program.id)-\(start)", title: program.name, start: start, end: start.addingTimeInterval(Double(program.durationMinutes * 60)))
     }
     var alerts: [AlertRequest] {
         var requests = deadlines.compactMap { task -> AlertRequest? in
@@ -53,7 +60,8 @@ struct Records {
             requests.insert(AlertRequest(id: "focus", title: "Focus complete · \(running.subject)", date: running.end), at: 0)
         }
         for program in programs {
-            guard let when = TrainingPlan.nextStart(program, after: now), when > now else { continue }
+            guard program.advanceMinutes >= 0, let start = TrainingPlan.nextStart(program, after: now.addingTimeInterval(Double(program.advanceMinutes * 60))) else { continue }
+            let when = start.addingTimeInterval(Double(-program.advanceMinutes * 60))
             requests.append(AlertRequest(id: "training.\(program.id.uuidString)", title: program.name, date: when))
         }
         for moment in moments {
@@ -132,7 +140,7 @@ struct Briefing {
         focus = Metrics.focusSeconds(data.sessions, in: day, now: data.now) / 60
         let goals = data.activeGoals
         strategy = Metrics.fraction(goals.map(\.progress).reduce(0, +), Double(goals.count))
-        next = data.agenda(data.now).filter { $0.end > data.now }
+        next = data.agenda(data.now).filter { $0.end > data.now && !$0.id.hasPrefix("training-") }
         load = data.load(on: data.now)
         pinned = data.pinnedGoals
     }
@@ -678,6 +686,7 @@ struct CommandSnapshot: Codable {
     struct ProgramRecord: Codable {
         var source: UUID; var name: String; var goal: String; var weekdays: Int; var startMinutes: Int
         var area: UUID?; var slots: [ExerciseSlot]
+        var duration: Int?; var advance: Int?; var from: Date?; var until: Date?
     }
     struct WorkoutRecord: Codable {
         var source: UUID; var title: String; var start: Date; var end: Date
@@ -814,7 +823,7 @@ struct CommandSnapshot: Codable {
         exercises = data.exercises.map { ExerciseRecord(source: $0.id, name: $0.name, notes: $0.notes, unit: $0.unit.rawValue) }
         programs = data.programs.map {
             ProgramRecord(source: $0.id, name: $0.name, goal: $0.goal, weekdays: $0.weekdays, startMinutes: $0.startMinutes,
-                          area: $0.area?.id, slots: $0.slots)
+                          area: $0.area?.id, slots: $0.slots, duration: $0.durationMinutes, advance: $0.advanceMinutes, from: $0.repeatStart, until: $0.repeatEnd)
         }
         workouts = data.workouts.map {
             WorkoutRecord(source: $0.id, title: $0.title, start: $0.start, end: $0.end, program: $0.programID, task: $0.taskID)
@@ -1004,6 +1013,10 @@ struct CommandSnapshot: Codable {
             let program = TrainingProgram(item.name, area: item.area.flatMap { areasBySource[$0] })
             program.goal = item.goal
             program.weekdays = item.weekdays
+            program.durationMinutes = min(360, max(5, item.duration ?? 45))
+            program.advanceMinutes = min(60, max(-1, item.advance ?? 0))
+            program.repeatStart = item.from
+            program.repeatEnd = item.until
             program.startMinutes = item.startMinutes
             program.slots = item.slots.compactMap { slot in
                 guard let exercise = exercisesBySource[slot.exerciseID] else { return nil }

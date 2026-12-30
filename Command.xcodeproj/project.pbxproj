@@ -10,19 +10,24 @@
 		0059A34825EB473D488BBA0A /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F962F1EA5852607089F8DA96 /* Foundation.framework */; };
 		0125B1395F4D683840965A38 /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 728A20300A92258C8B4CC495 /* Workspace.swift */; };
 		08207D06F3BED5AC11298134 /* BriefingArt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F94D2F3EDB50807AD0F1EA5 /* BriefingArt.swift */; };
+		0EAAEDD8214846BBB4B86FD8 /* WorkoutStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = A98E5D45AC8EC1AECCDD8E24 /* WorkoutStatus.swift */; };
+		3276B2E2329849EDDB8C1CDE /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5631C7FB44459F04396BF97D /* Foundation.framework */; };
 		365FE045DF0D8057539F0A1B /* FocusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0560377C054B07D6B22AC4A5 /* FocusView.swift */; };
 		3A70CE50C1C4FADF6AA22B60 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 3B3F1653F6AD385757EACAC4 /* Assets.xcassets */; };
 		3AD60DD095A0F61F2215535F /* Planning.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07D993C9669C56B1B88B8D8C /* Planning.swift */; };
 		41DC51F58B1F2BADC219AC7A /* AreasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F238BA47AB2B4AB81C5ACF4 /* AreasView.swift */; };
-		A1DC51F58B1F2BADC219AC7A /* TrainingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF238BA47AB2B4AB81C5ACF4 /* TrainingView.swift */; };
 		4BAE247BF3F647BC098A629D /* TaskEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EA1DB55C4C00C637D52BE49 /* TaskEditor.swift */; };
 		6F378E64A430AFC463AD6DB9 /* CommandUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68693A16E64EE8C3D6E0D147 /* CommandUITests.swift */; };
 		731602271F20C07CFF8AD24D /* Records.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF1BA23D5C33F3697A2B7299 /* Records.swift */; };
 		80DAB3A4AE576C8B66934745 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F962F1EA5852607089F8DA96 /* Foundation.framework */; };
 		8E30B9414F2FFBC34848F7D0 /* CommandApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C7A0F9C75423098B396F5BA /* CommandApp.swift */; };
+		A1DC51F58B1F2BADC219AC7A /* TrainingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF238BA47AB2B4AB81C5ACF4 /* TrainingView.swift */; };
 		AAF6B63BF33C60E847AEBEE6 /* TodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81AB61DEE4282AC5EA9FCEB2 /* TodayView.swift */; };
+		B7DC17488D14E5068792913F /* WorkoutWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 874F2355BC6714F0F66A00F8 /* WorkoutWidget.swift */; };
 		C4E222120FA5CEA5A60787A7 /* FirstRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AC0EAFF405146C3ACB2E0EE /* FirstRun.swift */; };
 		C6E5960DCE0B77DBEEA063D8 /* PlanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7B398BFBC841763B3315EB5 /* PlanView.swift */; };
+		DE9A6F36A9E9D7E1955C747F /* LiveWorkout.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 0FE5C80A436F03DD8D10E4A8 /* LiveWorkout.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		E095BDF551D609DBE66BF652 /* WorkoutStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = A98E5D45AC8EC1AECCDD8E24 /* WorkoutStatus.swift */; };
 		E51BED2F7C2B8F0BF18AF508 /* AreaEditors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BA9EA58399E8E7EEAA7E444 /* AreaEditors.swift */; };
 		E829B4E1944D336AC9030760 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F962F1EA5852607089F8DA96 /* Foundation.framework */; };
 		F2A21C7C8AC04668A37EE2C8 /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE5DDE955536EF84E1BF2D39 /* Components.swift */; };
@@ -47,11 +52,33 @@
 			remoteGlobalIDString = 69FA3B8DAA3C24DBC46997AB;
 			remoteInfo = Command;
 		};
+		D250F9158A0CDCEF71160995 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AB08E5BC564A692B696D4831 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = CBAAD100576524EBA0633F21;
+			remoteInfo = LiveWorkout;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		5D5999176679779F82895D99 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				DE9A6F36A9E9D7E1955C747F /* LiveWorkout.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		0560377C054B07D6B22AC4A5 /* FocusView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FocusView.swift; sourceTree = "<group>"; };
 		07D993C9669C56B1B88B8D8C /* Planning.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Planning.swift; sourceTree = "<group>"; };
+		0FE5C80A436F03DD8D10E4A8 /* LiveWorkout.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LiveWorkout.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		1C7A0F9C75423098B396F5BA /* CommandApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CommandApp.swift; sourceTree = "<group>"; };
 		2AC0EAFF405146C3ACB2E0EE /* FirstRun.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FirstRun.swift; sourceTree = "<group>"; };
 		322E8650E1A788F075595116 /* PlanningTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PlanningTests.swift; sourceTree = "<group>"; };
@@ -59,25 +86,37 @@
 		3F94D2F3EDB50807AD0F1EA5 /* BriefingArt.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BriefingArt.swift; sourceTree = "<group>"; };
 		4EA1DB55C4C00C637D52BE49 /* TaskEditor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TaskEditor.swift; sourceTree = "<group>"; };
 		50D6BAE5F115EF1DE8D0D574 /* BlockEditor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BlockEditor.swift; sourceTree = "<group>"; };
+		5631C7FB44459F04396BF97D /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		5CE8339AF8ED37D0AB602322 /* CommandUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CommandUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		68693A16E64EE8C3D6E0D147 /* CommandUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CommandUITests.swift; sourceTree = "<group>"; };
 		6BA9EA58399E8E7EEAA7E444 /* AreaEditors.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AreaEditors.swift; sourceTree = "<group>"; };
 		6F238BA47AB2B4AB81C5ACF4 /* AreasView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AreasView.swift; sourceTree = "<group>"; };
-		AF238BA47AB2B4AB81C5ACF4 /* TrainingView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TrainingView.swift; sourceTree = "<group>"; };
 		711D65949C863AFCEE8C9CD8 /* CommandTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CommandTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		728A20300A92258C8B4CC495 /* Workspace.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Workspace.swift; sourceTree = "<group>"; };
 		81AB61DEE4282AC5EA9FCEB2 /* TodayView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TodayView.swift; sourceTree = "<group>"; };
 		81F9916D4C6CBF9776082279 /* ReviewView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReviewView.swift; sourceTree = "<group>"; };
+		874F2355BC6714F0F66A00F8 /* WorkoutWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WorkoutWidget.swift; sourceTree = "<group>"; };
 		8C95CA6CE564632BCC88F5A3 /* README.md */ = {isa = PBXFileReference; includeInIndex = 1; path = README.md; sourceTree = "<group>"; };
 		97BAF9F02A1A2C84451B977F /* Command.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Command.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A98E5D45AC8EC1AECCDD8E24 /* WorkoutStatus.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WorkoutStatus.swift; sourceTree = "<group>"; };
+		AF238BA47AB2B4AB81C5ACF4 /* TrainingView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TrainingView.swift; sourceTree = "<group>"; };
 		BF1BA23D5C33F3697A2B7299 /* Records.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Records.swift; sourceTree = "<group>"; };
 		C7B398BFBC841763B3315EB5 /* PlanView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PlanView.swift; sourceTree = "<group>"; };
 		CA22A6A2EE5E73EB001E0D05 /* DeviceServices.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeviceServices.swift; sourceTree = "<group>"; };
+		E33B03EA617A6BDD89D2B39C /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		F962F1EA5852607089F8DA96 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		FE5DDE955536EF84E1BF2D39 /* Components.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		014982F03FF8881360C4FA1F /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3276B2E2329849EDDB8C1CDE /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		2AEE30B914F51E6E32B87191 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -129,6 +168,7 @@
 			isa = PBXGroup;
 			children = (
 				F962F1EA5852607089F8DA96 /* Foundation.framework */,
+				5631C7FB44459F04396BF97D /* Foundation.framework */,
 			);
 			name = iOS;
 			sourceTree = "<group>";
@@ -140,6 +180,17 @@
 			);
 			name = ViewModels;
 			path = ViewModels;
+			sourceTree = "<group>";
+		};
+		474C9C99DC2FEFD2354206E2 /* LiveWorkout */ = {
+			isa = PBXGroup;
+			children = (
+				A98E5D45AC8EC1AECCDD8E24 /* WorkoutStatus.swift */,
+				874F2355BC6714F0F66A00F8 /* WorkoutWidget.swift */,
+				E33B03EA617A6BDD89D2B39C /* Info.plist */,
+			);
+			name = LiveWorkout;
+			path = LiveWorkout;
 			sourceTree = "<group>";
 		};
 		585F6832CA71BCA2542B18BC /* Models */ = {
@@ -157,6 +208,7 @@
 				97BAF9F02A1A2C84451B977F /* Command.app */,
 				711D65949C863AFCEE8C9CD8 /* CommandTests.xctest */,
 				5CE8339AF8ED37D0AB602322 /* CommandUITests.xctest */,
+				0FE5C80A436F03DD8D10E4A8 /* LiveWorkout.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -187,6 +239,7 @@
 				C1219C14FAC14DDEF995F188 /* CommandTests */,
 				0882DECDAF42BE527725D74B /* CommandUITests */,
 				8C95CA6CE564632BCC88F5A3 /* README.md */,
+				474C9C99DC2FEFD2354206E2 /* LiveWorkout */,
 			);
 			sourceTree = "<group>";
 		};
@@ -233,10 +286,12 @@
 				9AFB41464C186AE7BBDCA325 /* Sources */,
 				EDD544409C72BD63C8074002 /* Frameworks */,
 				0499A6F23ABFF07F60D5D915 /* Resources */,
+				5D5999176679779F82895D99 /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A41159343F7186BECBF29E95 /* PBXTargetDependency */,
 			);
 			name = Command;
 			productName = Command;
@@ -279,6 +334,23 @@
 			productReference = 711D65949C863AFCEE8C9CD8 /* CommandTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		CBAAD100576524EBA0633F21 /* LiveWorkout */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 71AEB4B3F8E90CEE720755F5 /* Build configuration list for PBXNativeTarget "LiveWorkout" */;
+			buildPhases = (
+				9082897F4E59E5AB315C7A3D /* Sources */,
+				014982F03FF8881360C4FA1F /* Frameworks */,
+				709BB1D2009D0B94B1E41A1E /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = LiveWorkout;
+			productName = LiveWorkout;
+			productReference = 0FE5C80A436F03DD8D10E4A8 /* LiveWorkout.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -306,6 +378,7 @@
 				69FA3B8DAA3C24DBC46997AB /* Command */,
 				BBA092089C6B05205AD69134 /* CommandTests */,
 				77694BF89121832077554C57 /* CommandUITests */,
+				CBAAD100576524EBA0633F21 /* LiveWorkout */,
 			);
 		};
 /* End PBXProject section */
@@ -316,6 +389,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				3A70CE50C1C4FADF6AA22B60 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		709BB1D2009D0B94B1E41A1E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -344,6 +424,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		9082897F4E59E5AB315C7A3D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0EAAEDD8214846BBB4B86FD8 /* WorkoutStatus.swift in Sources */,
+				B7DC17488D14E5068792913F /* WorkoutWidget.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		9AFB41464C186AE7BBDCA325 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -365,6 +454,7 @@
 				FE616330FD5C4DFC46E4F7E3 /* ReviewView.swift in Sources */,
 				4BAE247BF3F647BC098A629D /* TaskEditor.swift in Sources */,
 				AAF6B63BF33C60E847AEBEE6 /* TodayView.swift in Sources */,
+				E095BDF551D609DBE66BF652 /* WorkoutStatus.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -384,6 +474,12 @@
 			name = Command;
 			target = 69FA3B8DAA3C24DBC46997AB /* Command */;
 			targetProxy = 98B3A791164889E670BA33E4 /* PBXContainerItemProxy */;
+		};
+		A41159343F7186BECBF29E95 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = LiveWorkout;
+			target = CBAAD100576524EBA0633F21 /* LiveWorkout */;
+			targetProxy = D250F9158A0CDCEF71160995 /* PBXContainerItemProxy */;
 		};
 		C7C72A031F0292B22BCBC665 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -409,6 +505,27 @@
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Command.app/Command";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		6A7046DFEB47C7EECC9B90FA /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) WORKOUT_WIDGET";
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = LiveWorkout/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.command.personal.Command.LiveWorkout;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
 				VALIDATE_PRODUCT = YES;
 			};
 			name = Release;
@@ -506,6 +623,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Limiqo;
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "See calendars already on this iPhone, including iCloud, Google, and Exchange, next to your plan. Limiqo reads them unless you confirm adding or changing an event.";
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "Read steps, workouts, sleep, heart rate, and weight so Today, Training, and Review can show what Apple Health already recorded. Limiqo does not write health data.";
+				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -550,6 +668,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Limiqo;
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "See calendars already on this iPhone, including iCloud, Google, and Exchange, next to your plan. Limiqo reads them unless you confirm adding or changing an event.";
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "Read steps, workouts, sleep, heart rate, and weight so Today, Training, and Review can show what Apple Health already recorded. Limiqo does not write health data.";
+				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -578,6 +697,26 @@
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
 				TEST_TARGET_NAME = Command;
+			};
+			name = Debug;
+		};
+		D480A13B4ED503BEB0A8F151 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) WORKOUT_WIDGET";
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = LiveWorkout/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.command.personal.Command.LiveWorkout;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
 		};
@@ -653,6 +792,15 @@
 			buildConfigurations = (
 				BF96FFD6BD750EF50AE6E928 /* Release */,
 				A56AE0E93E4DD7211574B0BC /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		71AEB4B3F8E90CEE720755F5 /* Build configuration list for PBXNativeTarget "LiveWorkout" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6A7046DFEB47C7EECC9B90FA /* Release */,
+				D480A13B4ED503BEB0A8F151 /* Debug */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

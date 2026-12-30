@@ -13,6 +13,7 @@ struct PlanView: View {
     @State private var picking = false
     @State private var showAvailability = false
     @State private var showCalendar = false
+    @State private var workoutSchedule = false
     @State private var showRoutines = false
     @State private var capacityDay: Date?
     private var selected: Date { workspace.calendar.selectedDay }
@@ -52,6 +53,7 @@ struct PlanView: View {
                         if !split {
                             if picking { monthPicker } else { weekStrip }
                         }
+                        Button("Schedule workout", systemImage: "dumbbell") { workoutSchedule = true }
                         if weekly {
                             summary(PlanTotals(days: shownDays, data: data))
                             ForEach(shownDays, id: \.self) { day in
@@ -253,6 +255,7 @@ struct PlanView: View {
                     }
                 }
             }
+            Button("Schedule workout", systemImage: "dumbbell") { workoutSchedule = true }.planRow()
             Button { showRoutines = true } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "arrow.triangle.2.circlepath")
@@ -287,6 +290,7 @@ struct PlanView: View {
             ToolbarItemGroup(placement: .topBarTrailing) { moreMenu; addMenu }
         }
         .navigationDestination(isPresented: $showAvailability) { AvailabilityEditor() }
+        .sheet(isPresented: $workoutSchedule) { TrainingSchedule(program: nil, date: selected) }
         .navigationDestination(isPresented: $showRoutines) { RoutineList() }
         .navigationDestination(isPresented: Binding(get: { capacityDay != nil }, set: { if !$0 { capacityDay = nil } })) {
             DayCapacityView(day: capacityDay)

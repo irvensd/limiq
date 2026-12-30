@@ -530,7 +530,8 @@ enum TrainingPlan {
     static func nextStart(_ program: TrainingProgram, after now: Date, calendar: Calendar = .current) -> Date? {
         guard program.weekdays != 0 else { return nil }
         for offset in 0..<14 {
-            let day = now.day.days(offset)
+            let day = max(program.repeatStart ?? now.day, now.day).days(offset)
+            if let end = program.repeatEnd, day > end.day { return nil }
             let weekday = calendar.component(.weekday, from: day)
             let bit = weekday == 1 ? 6 : weekday - 2
             guard program.weekdays & (1 << bit) != 0 else { continue }

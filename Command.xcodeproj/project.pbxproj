@@ -22,6 +22,7 @@
 		80DAB3A4AE576C8B66934745 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F962F1EA5852607089F8DA96 /* Foundation.framework */; };
 		8E30B9414F2FFBC34848F7D0 /* CommandApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C7A0F9C75423098B396F5BA /* CommandApp.swift */; };
 		A1DC51F58B1F2BADC219AC7A /* TrainingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF238BA47AB2B4AB81C5ACF4 /* TrainingView.swift */; };
+		A11223344556677889900123 /* ProjectTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11223344556677889900124 /* ProjectTools.swift */; };
 		AAF6B63BF33C60E847AEBEE6 /* TodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81AB61DEE4282AC5EA9FCEB2 /* TodayView.swift */; };
 		B7DC17488D14E5068792913F /* WorkoutWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 874F2355BC6714F0F66A00F8 /* WorkoutWidget.swift */; };
 		C4E222120FA5CEA5A60787A7 /* FirstRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AC0EAFF405146C3ACB2E0EE /* FirstRun.swift */; };
@@ -100,6 +101,7 @@
 		97BAF9F02A1A2C84451B977F /* Command.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Command.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A98E5D45AC8EC1AECCDD8E24 /* WorkoutStatus.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WorkoutStatus.swift; sourceTree = "<group>"; };
 		AF238BA47AB2B4AB81C5ACF4 /* TrainingView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TrainingView.swift; sourceTree = "<group>"; };
+		A11223344556677889900124 /* ProjectTools.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProjectTools.swift; sourceTree = "<group>"; };
 		BF1BA23D5C33F3697A2B7299 /* Records.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Records.swift; sourceTree = "<group>"; };
 		C7B398BFBC841763B3315EB5 /* PlanView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PlanView.swift; sourceTree = "<group>"; };
 		CA22A6A2EE5E73EB001E0D05 /* DeviceServices.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeviceServices.swift; sourceTree = "<group>"; };
@@ -263,6 +265,7 @@
 				6BA9EA58399E8E7EEAA7E444 /* AreaEditors.swift */,
 				6F238BA47AB2B4AB81C5ACF4 /* AreasView.swift */,
 				AF238BA47AB2B4AB81C5ACF4 /* TrainingView.swift */,
+				A11223344556677889900124 /* ProjectTools.swift */,
 				50D6BAE5F115EF1DE8D0D574 /* BlockEditor.swift */,
 				3F94D2F3EDB50807AD0F1EA5 /* BriefingArt.swift */,
 				FE5DDE955536EF84E1BF2D39 /* Components.swift */,
@@ -446,6 +449,7 @@
 				E51BED2F7C2B8F0BF18AF508 /* AreaEditors.swift in Sources */,
 				41DC51F58B1F2BADC219AC7A /* AreasView.swift in Sources */,
 				A1DC51F58B1F2BADC219AC7A /* TrainingView.swift in Sources */,
+				A11223344556677889900123 /* ProjectTools.swift in Sources */,
 				FF3585647B1CEDBD9B73986A /* BlockEditor.swift in Sources */,
 				08207D06F3BED5AC11298134 /* BriefingArt.swift in Sources */,
 				F2A21C7C8AC04668A37EE2C8 /* Components.swift in Sources */,

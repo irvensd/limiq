@@ -51,6 +51,19 @@ struct StepItem: Codable, Identifiable, Equatable {
     var id = UUID()
     var title: String
     var done = false
+    var deadline: Date?
+    var parentID: UUID?
+}
+
+extension Array where Element == StepItem {
+    func copiedSteps(resetCompletion: Bool = false) -> [StepItem] {
+        let ids = reduce(into: [UUID: UUID]()) { $0[$1.id] = UUID() }
+        return map { step in
+            StepItem(id: ids[step.id] ?? UUID(), title: step.title,
+                     done: resetCompletion ? false : step.done, deadline: step.deadline,
+                     parentID: step.parentID.flatMap { ids[$0] })
+        }
+    }
 }
 
 @Model final class LifeArea {
@@ -90,6 +103,7 @@ struct StepItem: Codable, Identifiable, Equatable {
     /// New projects follow their area. Existing projects keep the designation already stored.
     var inheritsRole = false
     var milestones: [StepItem] = []
+    var detailsData: Data?
     var status: ProjectStatus {
         get {
             if parked && statusRaw == ProjectStatus.active.rawValue { return .parked }

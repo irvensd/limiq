@@ -45,6 +45,52 @@ struct CommandApp: App {
                 AppLaunch.onboardingComplete = true
             }
             #if DEBUG
+            if testID != nil, areaCount == 0, ProcessInfo.processInfo.environment["COMMAND_PROJECTS"] != nil {
+                let context = store.mainContext
+                let area = try context.fetch(FetchDescriptor<LifeArea>()).first
+                for (index,title) in ["Studio launch","Lisbon trip","Home office","Leadership summit"].enumerated() {
+                    let project = Project(title,area:area)
+                    context.insert(project)
+                    var info = ProjectDetails()
+                    info.symbol = ["paperplane.fill","airplane","lamp.desk.fill","briefcase.fill"][index]
+                    info.color = ["Orange","Teal","Indigo","Pink"][index]
+                    info.start = Date().days(-10)
+                    info.deadline = Date().days([6,24,8,15][index])
+                    info.pinned = index < 2
+                    info.priority = index == 0 ? .high : .normal
+                    info.updated = Date().days(-index)
+                    let names = [
+                        ["Approve final copy","Test booking form","Publish site","Launch email","Design review","Photo selects","Wireframes","Site map","Logo","Domain","Fonts","Sketches","Color palette","Layout","Hosting","Site brief"],
+                        ["Reserve hotel","Book flights","Pack bags","Buy tickets","Update passport"],
+                        ["Order desk","Measure wall","Choose shelving"],
+                        ["Confirm venue","Invite speakers","Draft agenda"]
+                    ][index]
+                    let tasks = names.map { TaskItem($0,area:area) }
+                    for (i,task) in tasks.enumerated() {
+                        context.insert(task)
+                        task.project = project
+                        task.created = Date().days(-10).addingTimeInterval(Double(i))
+                        if i >= [4,3,2,3][index] {task.completed = Date().days(-(i % 7))}
+                    }
+                    if index == 0 {
+                        tasks[0].due = Date().days(-1)
+                        tasks[0].priority = .high
+                        tasks[0].minutes = 20
+                        tasks[1].planned = Date().days(1).at(10)
+                        tasks[1].due = Date().days(3)
+                        tasks[2].minutes = 35
+                        tasks[2].due = Date().days(5)
+                        tasks[2].steps = [StepItem(title:"Connect domain",done:true),StepItem(title:"Check redirects"),StepItem(title:"Publish changes")]
+                        tasks[3].minutes = 15
+                        info.columns = [tasks[0].id:.doing,tasks[1].id:.doing,tasks[3].id:.backlog]
+                        info.dependencies = [tasks[2].id:[tasks[0].id]]
+                        project.milestones = [StepItem(title:"Design approval",done:true),StepItem(title:"Site live",deadline:info.deadline)]
+                        context.insert(ScheduleBlock("Team sync",start:Date().days(1).at(10),end:Date().days(1).at(11)))
+                    }
+                    project.details = info
+                }
+                try context.save()
+            }
             if testID != nil, areaCount == 0, ProcessInfo.processInfo.environment["COMMAND_PLANNER"] != nil {
                 let context = store.mainContext
                 let day = Date.now.day
@@ -403,12 +449,22 @@ struct CommandTabs: View {
                 NavigationStack { PlanView() }.taskUndoBanner()
             }
             Tab("Review", systemImage: "chart.bar.fill", value: 4) {
-                NavigationStack { ReviewView(tab: $tab) }.taskUndoBanner()
+                NavigationStack {
+                    ReviewView(tab: $tab)
+                        .navigationDestination(item: $workspace.reviewProjectID) { id in
+                            if let project = projects.first(where: { $0.id == id }) {
+                                ProjectReport(fromReview: true, project: project)
+                            }
+                        }
+                }.taskUndoBanner()
             }
         }
         }
         }
         .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
+        .onChange(of: workspace.reviewProjectID) { _, id in
+            if id != nil { tab = 4 }
+        }
         .sheet(item: $workspace.editor) { editor in
             NavigationStack {
                 switch editor {

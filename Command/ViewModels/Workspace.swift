@@ -232,6 +232,7 @@ enum Editor: Identifiable {
     let calendar = CalendarService()
     let health = HealthService()
     let reminders = ReminderService()
+    var reviewProjectID: UUID?
     var editor: Editor?
     var error: String?
     var now = Date()
@@ -327,6 +328,10 @@ enum Editor: Identifiable {
 
     func toggle(_ task: TaskItem, in data: Records) {
         if task.completed == nil {
+            if let blocker = task.blockers.first {
+                error = "Complete “\(blocker.title)” first."
+                return
+            }
             let date = Date()
             task.completed = date
             let next = Recurrence.next(task, after: date)
@@ -606,12 +611,14 @@ struct CommandSnapshot: Codable {
         var milestones: [StepItem]
         var resources: String
         var inheritsRole: Bool
+        var details: ProjectDetails?
 
         enum CodingKeys: String, CodingKey {
-            case source, title, notes, status, role, area, milestones, resources, inheritsRole
+            case source, title, notes, status, role, area, milestones, resources, inheritsRole, details
         }
 
-        init(source: UUID, title: String, notes: String, status: String, role: String, area: UUID?, milestones: [StepItem], resources: String, inheritsRole: Bool) {
+        init(source: UUID, title: String, notes: String, status: String, role: String, area: UUID?, milestones: [StepItem], resources: String, inheritsRole: Bool, details: ProjectDetails? = nil) {
+            self.details = details
             self.source = source
             self.title = title
             self.notes = notes
@@ -633,6 +640,7 @@ struct CommandSnapshot: Codable {
             area = try box.decodeIfPresent(UUID.self, forKey: .area)
             milestones = try box.decodeIfPresent([StepItem].self, forKey: .milestones) ?? []
             resources = try box.decodeIfPresent(String.self, forKey: .resources) ?? ""
+            details = try box.decodeIfPresent(ProjectDetails.self, forKey: .details)
             inheritsRole = try box.decodeIfPresent(Bool.self, forKey: .inheritsRole) ?? false
         }
 
@@ -646,6 +654,7 @@ struct CommandSnapshot: Codable {
             try box.encodeIfPresent(area, forKey: .area)
             try box.encode(milestones, forKey: .milestones)
             try box.encode(resources, forKey: .resources)
+            try box.encodeIfPresent(details, forKey: .details)
             try box.encode(inheritsRole, forKey: .inheritsRole)
         }
     }
@@ -795,7 +804,7 @@ struct CommandSnapshot: Codable {
         }
         projects = data.projects.map {
             ProjectItem(source: $0.id, title: $0.title, notes: $0.notes, status: $0.status.rawValue, role: $0.role.rawValue,
-                        area: $0.area?.id, milestones: $0.milestones, resources: $0.resources, inheritsRole: $0.inheritsRole)
+                        area: $0.area?.id, milestones: $0.milestones, resources: $0.resources, inheritsRole: $0.inheritsRole, details: $0.details)
         }
         goals = data.goals.map {
             GoalItem(source: $0.id, title: $0.title, current: $0.current, target: $0.target, unit: $0.unit, pinned: $0.pinned, area: $0.area?.id)
@@ -950,7 +959,7 @@ struct CommandSnapshot: Codable {
             task.continuationMinutes = item.continuationMinutes
             task.cadence = Cadence(rawValue: item.cadence) ?? .never
             task.notify = item.notify
-            task.steps = item.steps.map { StepItem(title: $0.title, done: $0.done) }
+            task.steps = item.steps.copiedSteps()
             task.project = item.project.flatMap { projectsBySource[$0] }
             task.goal = item.goal.flatMap { goalsBySource[$0] }
             task.completed = item.completed
@@ -958,6 +967,11 @@ struct CommandSnapshot: Codable {
             task.delegatedTo = item.delegatedTo
             context.insert(task)
             tasksBySource[item.source] = task
+        }
+        for item in projects {
+            if let details = item.details {
+                projectsBySource[item.source]?.details = details.remapped(tasksBySource)
+            }
         }
         for item in blocks {
             let block = ScheduleBlock(item.title, start: item.start, end: item.end, area: item.area.flatMap { areasBySource[$0] })

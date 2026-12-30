@@ -85,7 +85,7 @@ enum Recurrence {
                 copy.project = task.project
                 copy.goal = task.goal
                 copy.notes = task.notes
-                copy.steps = task.steps.map { StepItem(title: $0.title) }
+                copy.steps = task.steps.copiedSteps(resetCompletion: true)
                 copy.sample = task.sample
                 copy.predecessor = task.id
                 return copy
@@ -475,7 +475,7 @@ enum ProjectBoard {
     }
 
     static func nextAction(_ tasks: [TaskItem], now: Date) -> TaskItem? {
-        Ranking.ordered(tasks, now: now).first
+        Ranking.ordered(tasks, now: now).first { $0.blockers.isEmpty && $0.column != .backlog }
     }
 
     static func focusMinutes(taskIDs: Set<UUID>, sessions: [FocusSession], now: Date) -> Int {

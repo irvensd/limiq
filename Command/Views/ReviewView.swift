@@ -227,6 +227,15 @@ struct ReviewView: View {
     }
 
     @ViewBuilder private var pinnedCards: some View {
+        if !data.projects.isEmpty {
+            Section {
+                NavigationLink("Project reports") {
+                    List(data.projects) { project in
+                        NavigationLink(project.title) {ProjectReport(fromReview:true,project:project)}
+                    }.navigationTitle("Project reports")
+                }
+            }
+        }
         let pins = ModuleBridge.cards(data, pinnedOnly: true)
         if !pins.isEmpty {
             Section("Workspace") {

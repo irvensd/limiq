@@ -91,6 +91,9 @@ struct ProjectEditor: View {
     @State private var resources: String
     @State private var steps: [StepItem]
     @State private var draft = ""
+    @State private var details: ProjectDetails
+    @State private var template: ProjectTemplate?
+    @State private var templateTasks: [StepItem] = []
     @State private var preparedArea = false
 
     private enum RoleChoice: Hashable {
@@ -99,6 +102,7 @@ struct ProjectEditor: View {
     }
 
     init(project: Project?, area: LifeArea?, inbox: InboxItem?, status: ProjectStatus, suggestion: String = "") {
+        _details = State(initialValue: project?.details ?? ProjectDetails())
         self.project = project
         self.inbox = inbox
         _area = State(initialValue: project?.area ?? area)
@@ -132,6 +136,7 @@ struct ProjectEditor: View {
                 else if let project, area != project.area { Text("Moving this project moves its tasks and clears their previous goal links.") }
                 else if case .inherit = choice { Text("Same as area uses \(area?.role.name ?? "the area designation"). Choose a designation here when this project should differ.") }
             }
+            ProjectOptions(details: $details, template: $template, creating: project == nil, milestones: $steps, templateTasks: $templateTasks)
             ChecklistEditor(title: "Milestone", items: $steps, draft: $draft)
             if let project {
                 if !project.tasks.isEmpty {
@@ -157,7 +162,7 @@ struct ProjectEditor: View {
                 }
             }
             .toolbar {
-                EditActions(disabled: title.trimmed.isEmpty || (status == .active && area?.archived != false)) {
+                EditActions(disabled: details.invalid || title.trimmed.isEmpty || (status == .active && area?.archived != false)) {
                     let item = project ?? Project(title.trimmed)
                     if project == nil { workspace.context.insert(item) }
                     item.title = title.trimmed
@@ -172,6 +177,15 @@ struct ProjectEditor: View {
                         item.role = role
                     }
                     item.milestones = steps.appendingDraft(draft)
+                    details.updated = Date()
+                    item.details = details
+                    if project == nil {
+                        for row in templateTasks where !row.title.trimmed.isEmpty {
+                            let task = TaskItem(row.title.trimmed, area: area)
+                            task.project = item
+                            workspace.context.insert(task)
+                        }
+                    }
                     for task in item.tasks where task.area != area {
                         task.area = area
                         task.goal = nil

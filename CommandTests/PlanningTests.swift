@@ -1711,3 +1711,69 @@ extension PlanningTests {
         XCTAssertEqual(block.end.timeIntervalSince(block.start), 1920)
     }
 }
+
+extension PlanningTests {
+    @MainActor func testProjectDependencyBackupPreservesBoardAndRejectsCycles() throws {
+        let area = LifeArea("Work", "briefcase", 0, position: 0)
+        let project = Project("Studio", area: area)
+        let first = TaskItem("Copy", area: area)
+        let second = TaskItem("Publish", area: area)
+        first.project = project
+        second.project = project
+        let parent = StepItem(title: "Check links")
+        second.steps = [parent, StepItem(title: "Check contact page", parentID: parent.id)]
+        var details = ProjectDetails()
+        details.pinned = true
+        details.dependencies[second.id] = [first.id]
+        details.columns[first.id] = .doing
+        XCTAssertFalse(details.canLink(first.id, to: second.id))
+        XCTAssertFalse(details.canLink(first.id, to: first.id))
+        let third = UUID()
+        details.dependencies[third] = [second.id]
+        XCTAssertFalse(details.canLink(first.id, to: third))
+        project.details = details
+        let snapshot = CommandSnapshot(Records(areas:[area],projects:[project],tasks:[first,second]))
+        let decoded = try JSONDecoder().decode(CommandSnapshot.self,from:JSONEncoder().encode(snapshot))
+        let schema = Schema([LifeArea.self,Project.self,TaskItem.self,Goal.self,ScheduleBlock.self])
+        let store = try ModelContainer(for:schema,configurations:[ModelConfiguration(isStoredInMemoryOnly:true)])
+        decoded.insert(into:store.mainContext)
+        try store.mainContext.save()
+        let tasks = try store.mainContext.fetch(FetchDescriptor<TaskItem>())
+        let copy = try XCTUnwrap(tasks.first { $0.title == "Copy" })
+        let publish = try XCTUnwrap(tasks.first { $0.title == "Publish" })
+        XCTAssertNotEqual(copy.id, first.id)
+        XCTAssertEqual(copy.column, .doing)
+        XCTAssertEqual(publish.blockers.map(\.id), [copy.id])
+        XCTAssertEqual(publish.steps.last?.parentID, publish.steps.first?.id)
+        XCTAssertEqual(publish.project?.details.pinned, true)
+        copy.completed = now
+        XCTAssertTrue(publish.blockers.isEmpty)
+    }
+}
+
+extension PlanningTests {
+    @MainActor func testProjectPlanExcludesCalendarAndTaskConflictsWithinDates() {
+        let prior = AvailabilityStore.current
+        defer { AvailabilityStore.save(prior) }
+        AvailabilityStore.save(.legacy(workStart: 8, workEnd: 12, protectStart: 0, protectEnd: 0))
+        let day = now.day.days(1)
+        let project = Project("Launch")
+        var details = ProjectDetails()
+        details.start = day
+        details.deadline = day
+        project.details = details
+        let task = TaskItem("Copy")
+        task.project = project
+        let existing = TaskItem("Call")
+        existing.planned = day.at(9)
+        existing.minutes = 45
+        let meeting = ScheduleBlock("Team sync", start: day.at(8), end: day.at(9))
+        var data = Records(projects: [project], tasks: [task, existing], blocks: [meeting])
+        data.now = now.day.at(7)
+        let slots = data.projectSlots(task, project: project)
+        XCTAssertEqual(slots.first?.start, day.at(9,45))
+        XCTAssertTrue(slots.allSatisfy { $0.end <= day.at(12) && $0.start.day == day })
+        task.minutes = 180
+        XCTAssertTrue(data.projectSlots(task, project: project).isEmpty)
+    }
+}

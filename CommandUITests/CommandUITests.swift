@@ -13,6 +13,10 @@ import XCTest
             app.launchEnvironment["COMMAND_STARTER_TAB"] = "1"
             app.launchArguments += ["-appearance", "1"]
         }
+        if name.contains("testProjectBoardMove") || name.contains("testProjectPlanSuggestion") {
+            app.launchEnvironment["COMMAND_STARTER_TAB"] = "1"
+            app.launchEnvironment["COMMAND_PROJECTS"] = name.contains("testProjectBoardMove") ? "Board" : "Planning"
+        }
         if name.contains("testMyTasks") { app.launchEnvironment["COMMAND_TASKS"] = "1" }
         if name.contains("testIntegrationStatus") {
             app.launchEnvironment["COMMAND_CALENDAR_SAMPLE"] = "1"
@@ -1195,5 +1199,33 @@ extension CommandUITests {
         XCTAssertTrue(app.staticTexts["Incline press"].waitForExistence(timeout: 6))
         app.buttons["finishSession"].tap()
         XCTAssertTrue(app.staticTexts["Workout"].waitForExistence(timeout: 6))
+    }
+}
+
+extension CommandUITests {
+    func testProjectBoardMoveUnblocksAndPersists() {
+        let action = app.buttons["Move Approve final copy"]
+        XCTAssertTrue(action.waitForExistence(timeout: 20))
+        action.tap()
+        app.buttons["Move to Done"].tap()
+        let publish = app.buttons["Move Publish site"]
+        XCTAssertTrue(publish.waitForExistence(timeout: 6))
+        publish.tap()
+        app.buttons["Move to In progress"].tap()
+        XCTAssertTrue(app.staticTexts["To do  0"].waitForExistence(timeout: 5))
+        relaunch()
+        XCTAssertTrue(app.staticTexts["To do  0"].waitForExistence(timeout: 15))
+        XCTAssertTrue(publish.exists)
+    }
+
+    func testProjectPlanSuggestionPersists() {
+        let add = app.buttons["Add to Plan"]
+        XCTAssertTrue(add.waitForExistence(timeout: 20))
+        if !add.isHittable { app.swipeUp() }
+        add.tap()
+        let empty = app.staticTexts["No unscheduled tasks are ready. Check dependencies, status and backlog."]
+        XCTAssertTrue(empty.waitForExistence(timeout: 6))
+        relaunch()
+        XCTAssertTrue(empty.waitForExistence(timeout: 15))
     }
 }

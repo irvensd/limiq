@@ -7,6 +7,12 @@ import XCTest
     override func setUp() async throws {
         continueAfterFailure = false
         app.launchEnvironment["COMMAND_UI_STORE"] = UUID().uuidString
+        if name.contains("testReliability") {
+            app.launchEnvironment["COMMAND_STARTER_TAB"] = "1"
+            app.launchEnvironment["COMMAND_CAPTURE"] = "populated"
+            app.launchEnvironment["COMMAND_NOTIFICATIONS"] = "denied"
+            app.launchArguments += ["-appearance", name.contains("Dark") ? "2" : "1"]
+        }
         if name.contains("testDailyPlanSchedules") { app.launchEnvironment["COMMAND_PLANNER"] = "choose" }
         if name.contains("testPlannerConflict") { app.launchEnvironment["COMMAND_PLANNER"] = "conflict" }
         if name.contains("testWorkspaceModuleSettingsPersist") {
@@ -84,7 +90,22 @@ import XCTest
         field.tap()
         field.typeText(text)
         app.buttons["captureSend"].tap()
+        if kind == "Reminder" {
+            // A fresh simulator asks for permission before the editor can close.
+            let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            let prompt = system.alerts.matching(NSPredicate(format: "label CONTAINS[c] %@ AND label CONTAINS[c] %@", "Limiqo", "Notifications")).firstMatch
+            if prompt.waitForExistence(timeout: 4) {
+                snapshot("First notification request")
+                prompt.buttons["Allow"].tap()
+            }
+            confirmIfNotificationsDenied()
+        }
         XCTAssertTrue(field.waitForNonExistence(timeout: 10))
+    }
+
+    private func confirmIfNotificationsDenied() {
+        let warning = app.alerts["Notifications are off"].firstMatch
+        if warning.waitForExistence(timeout: 2) { warning.buttons["Save anyway"].tap() }
     }
 
     func testCaptureBatchArchiveAndRestore() {
@@ -787,6 +808,7 @@ import XCTest
         app.buttons["captureRow Curlew"].tap()
         app.buttons["Move"].tap()
         app.buttons["Convert to task"].tap()
+        confirmIfNotificationsDenied()
         assertSingleCapturedTask("Curlew")
     }
 
@@ -803,6 +825,7 @@ import XCTest
         snapshot("Linked deadline")
         XCTAssertTrue(app.switches["Remind at deadline"].exists)
         app.buttons["save"].tap()
+        confirmIfNotificationsDenied()
         XCTAssertTrue(app.segmentedControls.buttons["Unsorted (0)"].waitForExistence(timeout: 8))
         assertSingleCapturedTask("Send estimate")
     }
@@ -1262,5 +1285,125 @@ extension CommandUITests {
             XCTAssertTrue(close.waitForNonExistence(timeout: 6))
             XCTAssertTrue(tab.isSelected)
         }
+    }
+}
+
+extension CommandUITests {
+    func testReliabilityInboxLight() { verifyInboxAlerts() }
+    func testReliabilityInboxDark() { verifyInboxAlerts() }
+    func testReliabilityWeeklyLight() { verifyWeeklySchedule() }
+    func testReliabilityWeeklyDark() { verifyWeeklySchedule() }
+
+    private func evidence(_ screen: String) {
+        Thread.sleep(forTimeInterval: 0.6)
+        snapshot((name.contains("Dark") ? "Dark-" : "Light-") + screen)
+        // Give DeviceHub time to capture the active display on multi-display devices.
+        if app.frame.width > 450 { Thread.sleep(forTimeInterval: 2) }
+    }
+
+    private func verifyInboxAlerts() {
+        func organize() {
+            let inbox = app.buttons["workspaceInbox"].firstMatch
+            XCTAssertTrue(inbox.waitForExistence(timeout: 45))
+            inbox.tap()
+            let item = app.buttons["captureRow Open the keynote with a story"].firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 10))
+            item.tap()
+            app.buttons["Move"].firstMatch.tap()
+        }
+        organize()
+        let toggle = app.switches["Schedule"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        XCTAssertEqual(toggle.value as? String, "0")
+        turnOn(toggle)
+        app.buttons["Keep in inbox"].tap()
+        XCTAssertTrue(toggle.waitForNonExistence(timeout: 8))
+        relaunch()
+        organize()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        XCTAssertEqual(toggle.value as? String, "1")
+        evidence("Inbox")
+        app.buttons["Convert to reminder"].tap()
+        let alert = app.alerts["Notifications are off"].firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 8))
+        XCTAssertTrue(alert.buttons["Open Settings"].exists)
+        evidence("Permission")
+        alert.buttons["Cancel"].tap()
+        XCTAssertEqual(toggle.value as? String, "1")
+        app.buttons["Convert to reminder"].tap()
+        alert.buttons["Save anyway"].tap()
+        XCTAssertTrue(app.segmentedControls.buttons["Unsorted (3)"].waitForExistence(timeout: 8))
+        chooseCreate("Reminder")
+        let field = app.textFields["captureText"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("Call the venue")
+        app.buttons["captureSend"].tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: 8))
+        evidence("Reminder")
+        alert.buttons["Save anyway"].tap()
+        XCTAssertTrue(app.buttons["captureRow Call the venue"].waitForExistence(timeout: 8))
+    }
+
+    private func verifyWeeklySchedule() {
+        let routines = app.buttons["openModule routines"].firstMatch
+        XCTAssertTrue(routines.waitForExistence(timeout: 45))
+        routines.tap()
+        app.buttons["New routine"].firstMatch.tap()
+        let field = app.textFields["Routine name"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("Weekly reset")
+        app.buttons["Repeats, Daily"].firstMatch.tap()
+        app.buttons["Weekly"].firstMatch.tap()
+        let save = app.buttons["save"].firstMatch
+        XCTAssertTrue(save.exists)
+        XCTAssertFalse(save.isEnabled)
+        let day = Calendar.current.component(.weekday, from: Date()) == 2 ? "Tuesday" : "Monday"
+        let weekday = app.switches[day].firstMatch
+        XCTAssertTrue(weekday.waitForExistence(timeout: 8))
+        evidence("Validation")
+        turnOn(weekday)
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        let edit = app.buttons["editRoutine Weekly reset"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 10))
+        relaunch()
+        XCTAssertTrue(routines.waitForExistence(timeout: 45))
+        routines.tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 10))
+        evidence("Routines")
+        edit.tap()
+        XCTAssertTrue(weekday.waitForExistence(timeout: 8))
+        XCTAssertEqual(weekday.value as? String, "1")
+        XCTAssertEqual(field.value as? String, "Weekly reset")
+    }
+}
+
+extension CommandUITests {
+    func testReliabilityArchiveSchedule() {
+        let inbox = app.buttons["workspaceInbox"].firstMatch
+        XCTAssertTrue(inbox.waitForExistence(timeout: 45))
+        inbox.tap()
+        let item = app.buttons["captureRow Open the keynote with a story"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 10))
+        item.tap()
+        app.buttons["Move"].firstMatch.tap()
+        let toggle = app.switches["Schedule"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 8))
+        turnOn(toggle)
+        let archive = app.buttons["Archive"].firstMatch
+        if !archive.isHittable { app.buttons["Keep in inbox"].firstMatch.swipeUp() }
+        XCTAssertTrue(archive.isHittable)
+        archive.tap()
+        XCTAssertTrue(toggle.waitForNonExistence(timeout: 8))
+        app.segmentedControls.buttons["Archived (3)"].tap()
+        item.tap()
+        app.buttons["Restore"].firstMatch.tap()
+        app.segmentedControls.buttons["Unsorted (4)"].tap()
+        item.tap()
+        app.buttons["Move"].firstMatch.tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 8))
+        XCTAssertEqual(toggle.value as? String, "1")
     }
 }

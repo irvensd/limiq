@@ -689,7 +689,7 @@ struct CommandTabs: View {
             Task { await workspace.health.refresh() }
         }
         .onChange(of: blockStamps) { workspace.calendar.refresh(blocks: blockStamps) }
-        .task(id: workspace.reminders.status == .authorized ? alerts : []) {
+        .task(id: workspace.reminders.canSchedule ? alerts : []) {
             await workspace.reminders.sync(alerts)
         }
     }

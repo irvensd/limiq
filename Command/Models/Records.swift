@@ -230,6 +230,12 @@ extension Array where Element == StepItem {
     var area: LifeArea?
     // A dated capture is actionable before the inbox item is filed.
     var capturedTask: TaskItem?
+    // Unfiled items can hold a date without creating a task. Linked tasks own their deadline.
+    var inboxDate: Date?
+    var scheduledDate: Date? {
+        if let capturedTask { return capturedTask.due }
+        return inboxDate
+    }
     var sample = false
     var kind: CaptureKind {
         get { CaptureKind(rawValue: kindRaw) ?? .idea }

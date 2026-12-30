@@ -244,6 +244,7 @@ struct WorkspaceHome: View {
                                     } label: {
                                             duoRow(id.title, id.symbol, id.tint, status(id), split && current == .module(id))
                                         }.buttonStyle(.pressed)
+                                        .accessibilityIdentifier("openModule \(id.rawValue)")
                                     }
                                     ForEach(folders) { hub in
                                         Button { selection = .folder(hub.id) } label: {
@@ -1547,8 +1548,35 @@ struct RoutineList: View {
             if data.routines.isEmpty {
                 ContentUnavailableView("No routines", systemImage: "repeat", description: Text("Add a morning plan, evening review, or weekly checklist."))
             }
-            ForEach(data.routines.filter { Routines.occurs($0, on: data.now) }) { routine in
-                NavigationLink(routine.title) { RoutineRun(routine: routine) }
+            let today = data.routines.filter { Routines.occurs($0, on: data.now) }
+            let other = data.routines.filter { !Routines.occurs($0, on: data.now) }
+            if !today.isEmpty {
+                Section("Today") {
+                    ForEach(today) { routine in
+                        NavigationLink(routine.title) { RoutineRun(routine: routine) }
+                    }
+                }
+            }
+            if !other.isEmpty {
+                Section("Other days") {
+                    ForEach(other) { routine in
+                        Button {
+                            workspace.editor = .routine(routine)
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(routine.title).foregroundStyle(.primary)
+                                    Text(Routines.scheduleLabel(routine)).font(.subheadline).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "pencil").foregroundStyle(Color.command)
+                            }.contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("editRoutine " + routine.title)
+                        .accessibilityHint("Edit routine")
+                    }
+                }
             }
             Button("New routine", systemImage: "plus") { workspace.editor = .routine() }
         }
@@ -1602,7 +1630,7 @@ struct RoutineEditor: View {
         _title = State(initialValue: routine?.title ?? "")
         _area = State(initialValue: routine?.area ?? area)
         _cadence = State(initialValue: routine?.cadence ?? .daily)
-        _weekdays = State(initialValue: routine?.weekdays ?? 0)
+        _weekdays = State(initialValue: routine.map(Routines.weeklyMask) ?? 0)
         _steps = State(initialValue: routine?.steps ?? [])
     }
 
@@ -1615,10 +1643,16 @@ struct RoutineEditor: View {
                 Text("Monthly").tag(Cadence.monthly)
             }
             if cadence == .weekly {
-                ForEach(0..<7, id: \.self) { bit in
-                    Toggle(weekday(bit), isOn: Binding(get: { weekdays & (1 << bit) != 0 }, set: { on in
-                        if on { weekdays |= 1 << bit } else { weekdays &= ~(1 << bit) }
-                    }))
+                Section {
+                    ForEach(0..<7, id: \.self) { bit in
+                        Toggle(Routines.weekdays[bit], isOn: Binding(get: { weekdays & (1 << bit) != 0 }, set: { on in
+                            if on { weekdays |= 1 << bit } else { weekdays &= ~(1 << bit) }
+                        }))
+                    }
+                } header: {
+                    if !Routines.validSchedule(cadence, weekdays: weekdays) {
+                        Text("Choose at least one day").foregroundStyle(Color.command)
+                    }
                 }
             }
             Picker("Area", selection: $area) {
@@ -1632,14 +1666,13 @@ struct RoutineEditor: View {
         }
         .navigationTitle(routine == nil ? "New routine" : "Edit routine")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { EditActions(disabled: title.trimmed.isEmpty, save: save) }
-    }
-
-    private func weekday(_ bit: Int) -> String {
-        ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][bit]
+        .toolbar {
+            EditActions(disabled: title.trimmed.isEmpty || !Routines.validSchedule(cadence, weekdays: weekdays), save: save)
+        }
     }
 
     private func save() {
+        guard Routines.validSchedule(cadence, weekdays: weekdays) else { return }
         let item = routine ?? Routine(title.trimmed)
         if routine == nil { workspace.context.insert(item) }
         item.title = title.trimmed

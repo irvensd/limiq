@@ -1777,3 +1777,65 @@ extension PlanningTests {
         XCTAssertTrue(data.projectSlots(task, project: project).isEmpty)
     }
 }
+
+extension PlanningTests {
+    @MainActor func testInboxDatePersistsWithoutATaskAndSurvivesBackup() throws {
+        let store = try ModelContainer(for: InboxItem.self, TaskItem.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let workspace = Workspace(store.mainContext)
+        let item = InboxItem("Write draft")
+        XCTAssertTrue(workspace.capture(item, due: nil))
+        XCTAssertTrue(workspace.keepInInbox(item, kind: .idea, area: nil, due: now))
+        let reopened = ModelContext(store)
+        let saved = try XCTUnwrap(reopened.fetch(FetchDescriptor<InboxItem>()).first)
+        XCTAssertEqual(saved.scheduledDate, now)
+        XCTAssertEqual(try reopened.fetchCount(FetchDescriptor<TaskItem>()), 0)
+        let backup = try workspace.exportData(Records(inbox: [item]))
+        try workspace.importData(backup)
+        let copy = try XCTUnwrap(store.mainContext.fetch(FetchDescriptor<InboxItem>()).first { $0.id != item.id })
+        XCTAssertEqual(copy.scheduledDate, now)
+        XCTAssertTrue(workspace.keepInInbox(item, kind: .idea, area: nil, due: nil))
+        XCTAssertNil(item.scheduledDate)
+        XCTAssertEqual(copy.scheduledDate, now)
+    }
+
+    @MainActor func testKeepReminderUpdatesOneTaskAndClearsAlert() throws {
+        let store = try ModelContainer(for: InboxItem.self, TaskItem.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let workspace = Workspace(store.mainContext)
+        let item = InboxItem("Pay invoice")
+        XCTAssertTrue(workspace.capture(item, due: nil))
+        XCTAssertTrue(workspace.keepInInbox(item, kind: .reminder, area: nil, due: now))
+        let task = try XCTUnwrap(item.capturedTask)
+        task.notes = "Keep this"
+        let tomorrow = now.days(1)
+        XCTAssertTrue(workspace.keepInInbox(item, kind: .reminder, area: nil, due: tomorrow))
+        XCTAssertEqual(item.capturedTask?.id, task.id)
+        XCTAssertEqual(task.due, tomorrow)
+        XCTAssertEqual(task.notes, "Keep this")
+        XCTAssertTrue(task.notify)
+        XCTAssertEqual(try store.mainContext.fetchCount(FetchDescriptor<TaskItem>()), 1)
+        task.due = now
+        XCTAssertEqual(item.scheduledDate, now)
+        XCTAssertTrue(workspace.keepInInbox(item, kind: .reminder, area: nil, due: nil))
+        XCTAssertNil(task.due)
+        XCTAssertFalse(task.notify)
+        XCTAssertNil(item.scheduledDate)
+        workspace.fileTask(item, area: nil, due: tomorrow, notify: true)
+        XCTAssertEqual(try store.mainContext.fetchCount(FetchDescriptor<TaskItem>()), 1)
+        XCTAssertTrue(task.notify)
+    }
+
+    func testWeeklyRoutineRequiresSelectionAndKeepsLegacyMonday() {
+        let routine = Routine("Weekly")
+        routine.cadence = .weekly
+        XCTAssertFalse(Routines.validSchedule(.weekly, weekdays: 0))
+        XCTAssertTrue(Routines.validSchedule(.daily, weekdays: 0))
+        XCTAssertEqual(Routines.weeklyMask(routine), 1)
+        XCTAssertEqual(Routines.scheduleLabel(routine), "Monday")
+        for bit in 0..<7 {
+            routine.weekdays = 1 << bit
+            XCTAssertTrue(Routines.validSchedule(.weekly, weekdays: routine.weekdays))
+            XCTAssertEqual(Routines.scheduleLabel(routine), Routines.weekdays[bit])
+            XCTAssertEqual((0..<7).filter { Routines.occurs(routine, on: now.days($0)) }.count, 1)
+        }
+    }
+}

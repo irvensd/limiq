@@ -1137,6 +1137,15 @@ private final class ForegroundAlerts: NSObject, UNUserNotificationCenterDelegate
     private(set) var status = UNAuthorizationStatus.notDetermined
     private(set) var problem: String?
 
+    var canSchedule: Bool { status == .authorized || status == .provisional }
+
+    #if DEBUG
+    private var simulateDenial: Bool {
+        AppLaunch.storeName.hasPrefix("UITest-") &&
+        ProcessInfo.processInfo.environment["COMMAND_NOTIFICATIONS"] == "denied"
+    }
+    #endif
+
     init() { center.delegate = presenter }
 
     func authorize() async {
@@ -1145,12 +1154,23 @@ private final class ForegroundAlerts: NSObject, UNUserNotificationCenterDelegate
         await updateStatus()
     }
 
-    func updateStatus() async { status = await center.notificationSettings().authorizationStatus }
+    func updateStatus() async {
+        #if DEBUG
+        if simulateDenial { status = .denied; return }
+        #endif
+        status = await center.notificationSettings().authorizationStatus
+    }
+
+    func requestIfNeeded() async -> Bool {
+        await updateStatus()
+        if status == .notDetermined { await authorize() }
+        return canSchedule
+    }
 
     // This app owns its notification queue. Rebuild changed entries only, reserving
     // space for the focus timer and respecting the system pending-request limit.
     func sync(_ requests: [AlertRequest]) async {
-        guard status == .authorized || status == .provisional else { return }
+        guard canSchedule else { return }
         let pending = await center.pendingNotificationRequests()
         guard !Task.isCancelled else { return }
         let wanted = requests.prefix(64)

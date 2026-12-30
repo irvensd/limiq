@@ -1,11 +1,56 @@
 import SwiftUI
 import UIKit
 
+// Keep the editor open until the user has decided what to do about a missing alert.
+private enum ReminderAction: Equatable {
+    case save, keep, archive, convert, task
+}
+
+private struct ReminderConfirmation: ViewModifier {
+    @Environment(Workspace.self) private var workspace
+    @Environment(\.openURL) private var openURL
+    @Binding var pending: ReminderAction?
+    let perform: (ReminderAction) -> Void
+    @State private var warn = false
+
+    func body(content: Content) -> some View {
+        content
+            .disabled(pending != nil && !warn)
+            .interactiveDismissDisabled(pending != nil)
+            .task(id: pending) {
+                guard let action = pending else { return }
+                let enabled = await workspace.reminders.requestIfNeeded()
+                guard !Task.isCancelled else { return }
+                if enabled {
+                    pending = nil
+                    perform(action)
+                } else {
+                    warn = true
+                }
+            }
+            .alert("Notifications are off", isPresented: $warn) {
+                Button("Open Settings") {
+                    pending = nil
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                }
+                Button("Save anyway") {
+                    guard let action = pending else { return }
+                    pending = nil
+                    perform(action)
+                }
+                Button("Cancel", role: .cancel) { pending = nil }
+            } message: {
+                Text("You can save this in Limiqo, but you won’t get an alert unless you enable notifications before it’s due.")
+            }
+    }
+}
+
 struct TaskEditor: View {
     @Environment(Workspace.self) private var workspace
     @Environment(\.records) private var data
     let task: TaskItem?
     let inbox: InboxItem?
+    @State private var pending: ReminderAction?
     @State private var title: String
     @State private var notes: String
     @State private var area: LifeArea?
@@ -27,6 +72,7 @@ struct TaskEditor: View {
 
     init(task: TaskItem?, area: LifeArea?, project: Project?, inbox: InboxItem?, date: Date?) {
         let task = inbox?.capturedTask ?? task
+        let date = inbox?.scheduledDate ?? date
         self.task = task
         self.inbox = inbox
         _title = State(initialValue: task?.title ?? inbox?.text ?? "")
@@ -39,7 +85,7 @@ struct TaskEditor: View {
         _scheduled = State(initialValue: task?.due != nil || date != nil)
         _date = State(initialValue: task?.due ?? date ?? Date.now.addingTimeInterval(3600))
         _cadence = State(initialValue: task?.cadence ?? .never)
-        _notify = State(initialValue: task?.notify ?? (inbox != nil && date != nil))
+        _notify = State(initialValue: task?.notify ?? (inbox?.kind == .reminder && date != nil))
         _steps = State(initialValue: task?.steps ?? [])
         _hasPlan = State(initialValue: task?.planned != nil)
         _planned = State(initialValue: task?.planned ?? date ?? Date.now.day.at(9))
@@ -63,11 +109,6 @@ struct TaskEditor: View {
                         ForEach(Cadence.allCases, id: \.self) { Text($0.rawValue.capitalized) }
                     }
                     Toggle("Remind at deadline", isOn: $notify)
-                        .onChange(of: notify, initial: true) {
-                            if notify && workspace.reminders.status == .notDetermined {
-                                Task { await workspace.reminders.authorize() }
-                            }
-                        }
                     if notify && workspace.reminders.status == .denied { PermissionLink("Notifications") }
                     if date < data.now { Text("This deadline has passed.").font(.footnote).foregroundStyle(.orange) }
                 }
@@ -111,7 +152,12 @@ struct TaskEditor: View {
         }
         .navigationTitle(task == nil ? "New task" : "Edit task")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { EditActions(disabled: title.trimmed.isEmpty, save: save) }
+        .toolbar {
+            EditActions(disabled: title.trimmed.isEmpty) {
+                if scheduled && notify && date > Date() { pending = .save } else { save() }
+            }
+        }
+        .modifier(ReminderConfirmation(pending: $pending) { _ in save() })
         .onAppear { typing = task == nil && title.isEmpty }
     }
 
@@ -251,6 +297,7 @@ struct InboxDraft: View {
     @State private var date = Date().addingTimeInterval(3600)
     @State private var area: LifeArea?
     @FocusState private var focused: Bool
+    @State private var pending: ReminderAction?
     @AppStorage("quickStarts.\(AppLaunch.storeName)") private var templates = Data()
 
     var body: some View {
@@ -264,7 +311,10 @@ struct InboxDraft: View {
                 }
             }
             Section {
-                if kind == .reminder { DatePicker("When", selection: $date, in: Date()...) }
+                if kind == .reminder {
+                    DatePicker("When", selection: $date, in: Date()...)
+                    if workspace.reminders.status == .denied { PermissionLink("Notifications") }
+                }
                 Picker("Area", selection: $area) {
                     Text("None").tag(nil as LifeArea?)
                     ForEach(data.activeAreas) { Text($0.name).tag(Optional($0)) }
@@ -279,16 +329,23 @@ struct InboxDraft: View {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") {
-                    let item = InboxItem(text.trimmed, kind: kind)
-                    item.area = area
-                    if workspace.capture(item, due: kind == .reminder ? date : nil) {
-                        workspace.feedback += 1
-                        dismiss()
-                    }
+                    if kind == .reminder { pending = .save } else { save() }
                 }.disabled(text.trimmed.isEmpty || (kind == .reminder && date <= Date()))
                     .accessibilityIdentifier("captureSend")
             }
-        }.onAppear { focused = true }
+        }
+        .onAppear { focused = true }
+        .modifier(ReminderConfirmation(pending: $pending) { _ in save() })
+    }
+
+    private func save() {
+        guard kind != .reminder || date > Date() else { return }
+        let item = InboxItem(text.trimmed, kind: kind)
+        item.area = area
+        if workspace.capture(item, due: kind == .reminder ? date : nil) {
+            workspace.feedback += 1
+            dismiss()
+        }
     }
 }
 
@@ -446,6 +503,7 @@ struct InboxOrganizer: View {
     @State private var scheduled: Bool
     @State private var date: Date
     @State private var sermon: Sermon?
+    @State private var pending: ReminderAction?
 
     let inline: Bool
     init(item: InboxItem, inline: Bool = false) {
@@ -454,8 +512,8 @@ struct InboxOrganizer: View {
         let task = item.capturedTask
         _kind = State(initialValue: item.kind)
         _area = State(initialValue: task == nil ? item.area : task?.area)
-        _scheduled = State(initialValue: task == nil ? item.kind == .reminder : task?.due != nil)
-        _date = State(initialValue: task?.due ?? Date.now.addingTimeInterval(3600))
+        _scheduled = State(initialValue: item.scheduledDate != nil)
+        _date = State(initialValue: item.scheduledDate ?? Date.now.addingTimeInterval(3600))
     }
 
     private var detail: some View {
@@ -489,7 +547,7 @@ struct InboxOrganizer: View {
             Divider()
             if !item.archived {
                 Button {
-                    workspace.fileTask(item, area: area, due: scheduled ? date : nil, notify: kind == .reminder)
+                    request(.task)
                 } label: { Text("Make task").frame(maxWidth: .infinity) }.buttonStyle(CommandActionStyle())
                 Button("Keep in inbox", action: keep).frame(maxWidth: .infinity)
             }
@@ -498,7 +556,13 @@ struct InboxOrganizer: View {
     }
 
     var body: some View {
-        if inline { detail } else { form }
+        Group {
+            if inline { detail } else { form }
+        }
+        .modifier(ReminderConfirmation(pending: $pending, perform: perform))
+        .onChange(of: kind) { _, newKind in
+            if newKind == .reminder { scheduled = true }
+        }
     }
 
     private var form: some View {
@@ -512,11 +576,20 @@ struct InboxOrganizer: View {
                 ForEach(data.activeAreas) { Text($0.name).tag(Optional($0)) }
             }
             Toggle("Schedule", isOn: $scheduled)
-            if scheduled { DatePicker("When", selection: $date) }
+            if scheduled {
+                DatePicker("When", selection: $date)
+                if date <= Date() {
+                    Text("Choose a future time for an alert.").font(.footnote).foregroundStyle(.secondary)
+                } else if (kind == .reminder || item.capturedTask?.notify == true) && workspace.reminders.status == .denied {
+                    PermissionLink("Notifications")
+                }
+            }
             Section {
                 Button("Keep in inbox", action: keep)
-                Button("Convert to task") { workspace.fileTask(item, area: area, due: scheduled ? date : nil, notify: false) }
-                Button("Convert to reminder") { workspace.fileTask(item, area: area, due: date, notify: true) }
+                Button("Convert to task") { request(.task) }
+                Button(scheduled ? "Convert to reminder" : "Convert to reminder…") {
+                    if scheduled { request(.convert) } else { scheduled = true; kind = .reminder }
+                }.disabled(scheduled && date <= Date())
                 Button("Add to area notes") {
                     guard let area else { workspace.error = "Choose an area for this note."; return }
                     workspace.fileNote(item, in: area)
@@ -535,7 +608,7 @@ struct InboxOrganizer: View {
                     }
                     .disabled(sermon == nil)
                 }
-                Button(item.archived ? "Restore" : "Archive") { item.archived.toggle(); keep() }
+                Button(item.archived ? "Restore" : "Archive") { request(.archive) }
             }
             Section { Button("Delete", role: .destructive) { workspace.remove(item, close: true) } }
         }
@@ -552,8 +625,28 @@ struct InboxOrganizer: View {
     }
 
     private func keep() {
-        item.kind = kind
-        item.area = area
-        workspace.save(close: true)
+        request(.keep)
+    }
+
+    private func request(_ action: ReminderAction) {
+        let linkedAlert = item.capturedTask?.notify == true
+        let needsAlert: Bool
+        switch action {
+        case .convert: needsAlert = true
+        case .task: needsAlert = linkedAlert || (inline && kind == .reminder)
+        case .keep, .archive: needsAlert = kind == .reminder || (item.kind != .reminder && linkedAlert)
+        case .save: return
+        }
+        if scheduled && needsAlert && date > Date() { pending = action } else { perform(action) }
+    }
+
+    private func perform(_ action: ReminderAction) {
+        let due = scheduled ? date : nil
+        if action == .keep || action == .archive {
+            if action == .archive { item.archived.toggle() }
+            workspace.keepInInbox(item, kind: kind, area: area, due: due)
+        } else {
+            workspace.fileTask(item, area: area, due: due, notify: action == .convert || (inline && kind == .reminder))
+        }
     }
 }

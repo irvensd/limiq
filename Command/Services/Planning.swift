@@ -502,6 +502,30 @@ enum ProjectBoard {
 }
 
 enum Routines {
+    static let weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+    static func validSchedule(_ cadence: Cadence, weekdays: Int) -> Bool {
+        cadence != .weekly || weekdays & 127 != 0
+    }
+
+    // Earlier versions used Monday for a weekly routine with no saved selection.
+    static func weeklyMask(_ routine: Routine) -> Int {
+        routine.cadence == .weekly && routine.weekdays == 0 ? 1 : routine.weekdays
+    }
+
+    static func scheduleLabel(_ routine: Routine) -> String {
+        switch routine.cadence {
+        case .weekly:
+            let days = weekdays.enumerated().compactMap { i, day in
+                weeklyMask(routine) & (1 << i) == 0 ? nil : day
+            }
+            return days.count == 1 ? days[0] : days.map { String($0.prefix(3)) }.joined(separator: ", ")
+        case .monthly: return "First day of each month"
+        case .yearly: return "January 1"
+        default: return routine.cadence.rawValue.capitalized
+        }
+    }
+
     static func occurs(_ routine: Routine, on day: Date, calendar: Calendar = .current) -> Bool {
         switch routine.cadence {
         case .never: return false
@@ -509,7 +533,7 @@ enum Routines {
         case .weekly:
             let weekday = calendar.component(.weekday, from: day)
             let bit = weekday == 1 ? 6 : weekday - 2
-            let mask = routine.weekdays == 0 ? 1 : routine.weekdays
+            let mask = weeklyMask(routine)
             return mask & (1 << bit) != 0
         case .monthly: return calendar.component(.day, from: day) == 1
         case .yearly: return calendar.component(.month, from: day) == 1 && calendar.component(.day, from: day) == 1

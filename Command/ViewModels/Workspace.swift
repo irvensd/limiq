@@ -207,6 +207,7 @@ enum Editor: Identifiable {
     case project(Project? = nil, area: LifeArea? = nil, inbox: InboxItem? = nil, status: ProjectStatus = .active, suggestion: String = "")
     case goal(Goal? = nil, area: LifeArea)
     case block(ScheduleBlock? = nil, day: Date, title: String = "", protected: Bool = false, slot: TimeWindow? = nil)
+    case create(CaptureKind)
     case inbox(InboxItem)
     case focus(TaskItem? = nil), settings, dayPlan
     case routine(Routine? = nil, area: LifeArea? = nil)
@@ -218,6 +219,7 @@ enum Editor: Identifiable {
         case .project: "project"
         case .goal: "goal"
         case .block: "block"
+        case .create(let kind): "create-" + kind.rawValue
         case .inbox: "inbox"
         case .focus: "focus"
         case .settings: "settings"

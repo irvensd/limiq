@@ -331,6 +331,110 @@ struct CommandApp: App {
     }
 }
 
+// SwiftUI's selection binding runs after UIKit has started its tab transition.
+// Veto Create before that transition and forward normal navigation to SwiftUI.
+private struct CreateTabGate: UIViewControllerRepresentable {
+    let open: () -> Void
+
+    func makeUIViewController(context: Context) -> Gate {
+        let gate = Gate()
+        gate.open = open
+        return gate
+    }
+
+    func updateUIViewController(_ gate: Gate, context: Context) {
+        gate.open = open
+        gate.vertical = context.environment.usesVerticalToolbar
+        gate.install()
+    }
+
+    final class Gate: UIViewController, UITabBarControllerDelegate {
+        var open: (() -> Void)?
+        var vertical = false
+        private weak var original: UITabBarControllerDelegate?
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            install()
+        }
+
+        // The glass selection lens starts tracking on touch-down, before
+        // shouldSelect. Route center taps above the bar while leaving its
+        // native accessibility action, keyboard navigation and layout intact.
+        private final class CreateButton: UIControl {
+            weak var bar: UITabBar?
+            var vertical = false
+
+            override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+                // Duo places the five buttons in a bottom-aligned side rail.
+                // Match the middle item and the Create popover anchor.
+                if vertical {
+                    return CGRect(x: bounds.maxX - 68, y: bounds.maxY - 174, width: 44, height: 44).contains(point)
+                }
+                guard let bar, bar.window != nil, !bar.isHidden, bar.alpha > 0.01,
+                      bar.isUserInteractionEnabled, bar.items?.count == 5 else { return false }
+                let rect = bar.convert(bar.bounds, to: self)
+                guard rect.width > rect.height, rect.height > 0, rect.maxY >= bounds.maxY - 40 else { return false }
+                let width = min(64, rect.width / 6)
+                let height = min(62, rect.height)
+                return CGRect(x: rect.midX - width / 2, y: rect.minY, width: width, height: height).contains(point)
+            }
+        }
+
+        private func attachButton(to tabs: UITabBarController) {
+            guard #available(iOS 26, *) else { return }
+            if let existing = tabs.view.subviews.first(where: { $0 is CreateButton }) as? CreateButton {
+                existing.vertical = vertical
+                return
+            }
+            let button = CreateButton(frame: tabs.view.bounds)
+            button.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            button.bar = tabs.tabBar
+            button.vertical = vertical
+            button.accessibilityElementsHidden = true
+            button.addAction(UIAction { [weak tabs] _ in
+                (tabs?.delegate as? Gate)?.open?()
+            }, for: .touchUpInside)
+            tabs.view.addSubview(button)
+        }
+
+        func install() {
+            guard let tabs = tabBarController else { return }
+            if let existing = tabs.delegate as? Gate {
+                if existing !== self { original = existing.original }
+            } else {
+                original = tabs.delegate
+            }
+            if tabs.delegate !== self { tabs.delegate = self }
+            attachButton(to: tabs)
+        }
+
+        func tabBarController(_ tabs: UITabBarController, shouldSelectTab tab: UITab) -> Bool {
+            if tabs.tabs.firstIndex(where: { $0 === tab }) == 2 {
+                open?()
+                return false
+            }
+            return original?.tabBarController?(tabs, shouldSelectTab: tab) ?? true
+        }
+
+        func tabBarController(_ tabs: UITabBarController, shouldSelect controller: UIViewController) -> Bool {
+            if tabs.viewControllers?.firstIndex(of: controller) == 2 {
+                open?()
+                return false
+            }
+            return original?.tabBarController?(tabs, shouldSelect: controller) ?? true
+        }
+
+        override func responds(to selector: Selector!) -> Bool {
+            super.responds(to: selector) || original?.responds(to: selector) == true
+        }
+
+        override func forwardingTarget(for selector: Selector!) -> Any? {
+            original?.responds(to: selector) == true ? original : super.forwardingTarget(for: selector)
+        }
+    }
+}
+
 struct CommandTabs: View {
     @Environment(Workspace.self) private var workspace
     @Environment(\.scenePhase) private var phase
@@ -362,16 +466,39 @@ struct CommandTabs: View {
     @State private var tab: Int = {
         guard AppLaunch.storeName.hasPrefix("UITest-") else { return 0 }
         if let raw = ProcessInfo.processInfo.environment["COMMAND_STARTER_TAB"],
-           let index = Int(raw), (0...4).contains(index) { return index }
+           let index = Int(raw), (0...4).contains(index) { return index == 2 ? 1 : index }
         if ProcessInfo.processInfo.environment["COMMAND_REVIEW"] != nil { return 4 }
         if ProcessInfo.processInfo.environment["COMMAND_PLAN"] != nil { return 3 }
-        if ProcessInfo.processInfo.environment["COMMAND_CAPTURE"] != nil { return 2 }
+        if ProcessInfo.processInfo.environment["COMMAND_CAPTURE"] != nil { return 1 }
         return ProcessInfo.processInfo.environment["COMMAND_WORKSPACE"] != nil ? 1 : 0
     }()
     #else
     @State private var tab = 0
     #endif
     @AppStorage("appearance") private var appearance = 0
+
+    @State private var creating = false
+    @State private var pending: Editor?
+    @State private var workout: SessionDraft?
+    @Environment(\.usesVerticalToolbar) private var vertical
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    private var creationMenu: some View {
+        CreateMenu { editor in
+            pending = editor
+            creating = false
+        } close: {
+            creating = false
+        }.onDisappear {
+            guard let choice = pending else { return }
+            pending = nil
+            if case .create(.workout) = choice {
+                workout = SessionDraft(title: "Workout", start: Date().addingTimeInterval(-3600), past: true)
+            } else {
+                workspace.editor = choice
+            }
+        }
+    }
 
     private func dashboardRecords(_ records: Records) -> Records {
         var data = records
@@ -436,18 +563,29 @@ struct CommandTabs: View {
         if areas.isEmpty && !AppLaunch.onboardingComplete {
             OnboardingView()
         } else {
-        TabView(selection: $tab) {
+        TabView(selection: Binding(get: { tab }, set: { value in
+            if value == 2 {
+                // Defensive fallback for hosts without a UIKit tab controller.
+                assert(!AppLaunch.storeName.hasPrefix("UITest-"), "Create bypassed the tab delegate")
+                creating = true
+            } else { tab = value }
+        })) {
             Tab("Today", systemImage: "calendar", value: 0) {
-                NavigationStack { TodayView(tab: $tab) }.taskUndoBanner()
+                NavigationStack { TodayView(tab: $tab) }.taskUndoBanner().background(CreateTabGate { creating = true })
             }
             Tab("Workspace", systemImage: "square.grid.2x2.fill", value: 1) {
-                NavigationStack { WorkspaceHome() }.taskUndoBanner()
+                NavigationStack { WorkspaceHome() }.taskUndoBanner().background(CreateTabGate { creating = true })
             }
-            Tab("Capture", systemImage: "plus.circle.fill", value: 2) {
-                NavigationStack { CaptureView() }.taskUndoBanner()
+            Tab("Create", systemImage: "plus.circle.fill", value: 2) {
+                Color.clear
+                    #if DEBUG
+                    .onAppear {
+                        assert(!AppLaunch.storeName.hasPrefix("UITest-"), "Create must never display a page")
+                    }
+                    #endif
             }
             Tab("Plan", systemImage: "calendar.badge.clock", value: 3) {
-                NavigationStack { PlanView() }.taskUndoBanner()
+                NavigationStack { PlanView() }.taskUndoBanner().background(CreateTabGate { creating = true })
             }
             Tab("Review", systemImage: "chart.bar.fill", value: 4) {
                 NavigationStack {
@@ -457,10 +595,29 @@ struct CommandTabs: View {
                                 ProjectReport(fromReview: true, project: project)
                             }
                         }
-                }.taskUndoBanner()
+                }.taskUndoBanner().background(CreateTabGate { creating = true })
             }
         }
         }
+        }
+        .overlay {
+            if vertical && !textSize.isAccessibilitySize {
+                GeometryReader { geo in
+                    Color.clear.frame(width: 1, height: 1)
+                        .popover(isPresented: $creating, arrowEdge: .trailing) {
+                            creationMenu.frame(width: 305, height: 430).presentationCompactAdaptation(.popover)
+                        }
+                        .position(x: geo.size.width - 74, y: geo.size.height - 152)
+                }.ignoresSafeArea().allowsHitTesting(false)
+            } else {
+                Color.clear.frame(width: 1, height: 1)
+                    .sheet(isPresented: $creating) {
+                        creationMenu.presentationDetents([.height(450), .large]).presentationDragIndicator(.visible)
+                    }
+            }
+        }
+        .fullScreenCover(item: $workout) { draft in
+            SessionComposer(draft: draft, fromCapture: true)
         }
         .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
         .onChange(of: workspace.reviewProjectID) { _, id in
@@ -482,6 +639,7 @@ struct CommandTabs: View {
                 case let .block(block, day, title, protected, slot):
                     BlockEditor(block: block, day: day, suggested: title, protected: protected, slot: slot,
                                 linkedTime: block.flatMap { workspace.calendar.linkedTimes[$0.id] })
+                case let .create(kind): InboxDraft(kind: kind)
                 case let .inbox(item): InboxOrganizer(item: item)
                 case let .focus(task): FocusView(preferred: task)
                 case .settings: SettingsView()
@@ -497,6 +655,9 @@ struct CommandTabs: View {
         .sensoryFeedback(.success, trigger: workspace.feedback)
         #if DEBUG
         .onAppear {
+            if AppLaunch.storeName.hasPrefix("UITest-"), ProcessInfo.processInfo.environment["COMMAND_MENU"] == "1" {
+                creating = true
+            }
             if AppLaunch.storeName.hasPrefix("UITest-"), ProcessInfo.processInfo.environment["COMMAND_PLANNER"] != nil {
                 workspace.editor = .dayPlan
             }

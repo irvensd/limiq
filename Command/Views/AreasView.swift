@@ -35,6 +35,27 @@ struct WorkspaceHome: View {
     @State private var creatingWorkspace = false
     @State private var showSearch = false
     @State private var trainingOpen = false
+    @State private var inboxOpen = false
+
+    private func inboxButton(selected: Bool = false, open: @escaping () -> Void) -> some View {
+        Button(action: open) {
+            HStack(spacing: 14) {
+                Image(systemName: "tray.fill").foregroundStyle(Color.command).frame(width: 24)
+                Text("Inbox").font(.headline)
+                Spacer()
+                if !data.openInbox.isEmpty {
+                    Text("\(data.openInbox.count)").font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.command).padding(.horizontal, 9).padding(.vertical, 4)
+                        .background(Color.command.opacity(0.1), in: Capsule())
+                }
+                Image(systemName: selected ? "checkmark" : "chevron.right")
+                    .font(.footnote.bold()).foregroundStyle(selected ? Color.command : Color.secondary)
+            }
+            .padding(.horizontal, 16).frame(minHeight: 62)
+            .background(Color(uiColor: selected ? .tertiarySystemFill : .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 17))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityIdentifier("workspaceInbox").padding(.bottom, 20)
+    }
     #if DEBUG
     @State private var projectPreview: String?
     @State private var previewedProject = false
@@ -61,6 +82,7 @@ struct WorkspaceHome: View {
                     StarterAction(title: "Create a project", icon: "plus", primary: true) { workspace.editor = .project() }
                     Button("Browse all modules") { browsing = true }.frame(maxWidth: .infinity, minHeight: 44)
                 } options: {
+                    inboxButton { inboxOpen = true }
                     ForEach(data.activeAreas.prefix(3)) { area in
                         StarterAction(title: area.starterProject, icon: area.symbol, detail: area.name) {
                             workspace.editor = .project(area: area, suggestion: area.starterProject)
@@ -95,6 +117,14 @@ struct WorkspaceHome: View {
                   let screen = ProcessInfo.processInfo.environment["COMMAND_PROJECTS"] else {return}
             previewedProject = true
             projectPreview = screen
+        }
+        #endif
+        .navigationDestination(isPresented: $inboxOpen) { WorkspaceInbox() }
+        #if DEBUG
+        .task {
+            if AppLaunch.storeName.hasPrefix("UITest-"), ProcessInfo.processInfo.environment["COMMAND_INBOX"] == "1" {
+                inboxOpen = true
+            }
         }
         #endif
         .navigationDestination(isPresented: $trainingOpen) { TrainingHome() }
@@ -147,13 +177,17 @@ struct WorkspaceHome: View {
     }
 
     private enum Selection: Hashable {
-        case project(UUID), module(ModuleID), folder(UUID)
+        case inbox, project(UUID), module(ModuleID), folder(UUID)
     }
 
     @Environment(\.usesVerticalToolbar) private var verticalBars
     #if DEBUG
-    @State private var selection: Selection? = AppLaunch.storeName.hasPrefix("UITest-") &&
-        ProcessInfo.processInfo.environment["COMMAND_PROJECTS_PANE"] == "1" ? .module(.projects) : nil
+    @State private var selection: Selection? = {
+        guard AppLaunch.storeName.hasPrefix("UITest-") else { return nil }
+        let environment = ProcessInfo.processInfo.environment
+        if environment["COMMAND_INBOX"] == "duo" { return .inbox }
+        return environment["COMMAND_PROJECTS_PANE"] == "1" ? .module(.projects) : nil
+    }()
     #else
     @State private var selection: Selection?
     #endif
@@ -162,12 +196,18 @@ struct WorkspaceHome: View {
     private func duo(_ modules: [ModuleID], _ folders: [CustomWorkspace], _ pin: Project?) -> some View {
         let empty = modules.isEmpty && folders.isEmpty
         let choices = [pin.map { Selection.project($0.id) }].compactMap { $0 } +
-            modules.map(Selection.module) + folders.map { Selection.folder($0.id) }
+            modules.map(Selection.module) + folders.map { Selection.folder($0.id) } + [.inbox]
         let current = selection.flatMap { choices.contains($0) ? $0 : nil } ?? choices.first
         return GeometryReader { bounds in
             let split = bounds.size.width >= 760 && !size.isAccessibilitySize
             Group {
-                if !split && selection == .module(.projects) {
+                if !split && selection == .inbox {
+                    WorkspaceInbox().toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("Back to Workspace", systemImage: "chevron.backward") { selection = nil }
+                        }
+                    }
+                } else if !split && selection == .module(.projects) {
                     ProjectsHome(close: { selection = nil })
                 } else {
                     HStack(spacing: 0) {
@@ -181,6 +221,7 @@ struct WorkspaceHome: View {
                                         addMenu(projects: modules.contains(.projects))
                                     }
                                 }.padding(.bottom, 18)
+                                inboxButton(selected: split && current == .inbox) { selection = .inbox }
                                 if empty {
                                     settingsMenu(duo: true)
                                     welcome(split)
@@ -231,9 +272,9 @@ struct WorkspaceHome: View {
                 }
             }
             .navigationDestination(item: Binding(get: {
-                split || selection == .module(.projects) ? nil : selection
+                split || selection == .inbox || selection == .module(.projects) ? nil : selection
             }, set: {
-                if !split && selection != .module(.projects) { selection = $0 }
+                if !split && selection != .inbox && selection != .module(.projects) { selection = $0 }
             })) { value in destination(value, split: false) }
         }
         .onChange(of: choices) { if let selection, !choices.contains(selection) { self.selection = nil } }
@@ -309,6 +350,7 @@ struct WorkspaceHome: View {
 
     @ViewBuilder private func destination(_ value: Selection, split: Bool) -> some View {
         switch value {
+        case .inbox: WorkspaceInbox()
         case .module(.projects): ProjectsHome(embedded: split)
         case .module(let id): ModuleScreen(id: id)
         case .folder(let id):
@@ -424,6 +466,7 @@ struct WorkspaceHome: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Workspace").font(CommandDesign.pageTitle)
                     .accessibilityAddTraits(.isHeader).padding(.vertical, 12)
+                inboxButton { inboxOpen = true }
                 if let pinned {
                     AdaptiveHeader {
                         Text("Pinned project").font(CommandDesign.sectionTitle).accessibilityAddTraits(.isHeader)

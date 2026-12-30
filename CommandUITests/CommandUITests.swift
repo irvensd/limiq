@@ -59,21 +59,40 @@ import XCTest
     func testVisualWorkspaceCaptureLight() { checkWorkspaceCapture("Light") }
     func testVisualWorkspaceCaptureDark() { checkWorkspaceCapture("Dark") }
 
-    func testCaptureBatchArchiveAndRestore() {
-        let tab = app.tabBars.buttons["Capture"]
+    private func chooseCreate(_ kind: String) {
+        let add = app.buttons["Create"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 45))
+        add.tap()
+        let button = app.buttons["create" + kind]
+        XCTAssertTrue(button.waitForExistence(timeout: 10))
+        button.tap()
+    }
+
+    private func openInbox() {
+        let tab = app.tabBars.buttons["Workspace"]
         XCTAssertTrue(tab.waitForExistence(timeout: 45))
         tab.tap()
+        let inbox = app.buttons["workspaceInbox"]
+        XCTAssertTrue(inbox.waitForExistence(timeout: 10))
+        inbox.tap()
+    }
+
+    private func saveDraft(_ text: String, kind: String = "Idea") {
+        chooseCreate(kind)
         let field = app.textFields["captureText"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
-        for text in ["First idea", "Second idea"] {
-            field.typeText(text)
-            app.buttons["captureSend"].tap()
-            XCTAssertTrue(app.buttons["openSavedCapture"].waitForExistence(timeout: 10))
-        }
-        app.staticTexts["Capture"].firstMatch.tap()
-        app.swipeUp()
+        field.typeText(text)
+        app.buttons["captureSend"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 10))
+    }
+
+    func testCaptureBatchArchiveAndRestore() {
+        saveDraft("First idea")
+        saveDraft("Second idea")
+        openInbox()
         for action in ["Archive", "Restore"] {
-            app.buttons["Select items"].tap()
+            app.buttons["Select"].tap()
             app.buttons["captureRow First idea"].tap()
             app.buttons["captureRow Second idea"].tap()
             app.buttons[action + " selected"].tap()
@@ -107,7 +126,7 @@ import XCTest
         XCTAssertTrue(project.waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Recently edited"].exists)
         shot("Workspace")
-        tabs["Capture"].tap()
+        app.buttons["workspaceInbox"].tap()
         let row = app.buttons["captureRow Explore a mentoring breakfast for new leaders"]
         XCTAssertTrue(row.waitForExistence(timeout: 15))
         shot("Capture")
@@ -121,16 +140,16 @@ import XCTest
         row.tap()
         app.buttons["Restore"].tap()
         XCTAssertTrue(app.segmentedControls.buttons["Unsorted (1)"].waitForExistence(timeout: 8))
-        app.buttons["quickStart note"].tap()
+        app.segmentedControls.buttons["Unsorted (1)"].tap()
+        chooseCreate("Note")
+        app.buttons["Meeting notes"].tap()
         let field = app.textFields["captureText"]
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue((field.value as? String)?.contains("Decisions") == true)
         shot("Template")
         app.buttons["captureSend"].tap()
-        XCTAssertTrue(app.buttons["openSavedCapture"].waitForExistence(timeout: 10))
-        app.staticTexts["Capture"].firstMatch.tap()
         XCTAssertTrue(app.segmentedControls.buttons["Unsorted (2)"].waitForExistence(timeout: 8))
-        tabs["Workspace"].tap()
+        app.navigationBars.buttons.firstMatch.tap()
         app.buttons["completeFeatured"].tap()
         XCTAssertTrue(project.label.contains("Rehearse on stage"))
     }
@@ -170,7 +189,7 @@ import XCTest
                 settledSnapshot("Events")
             }
         }
-        tabs["Capture"].tap()
+        chooseCreate("Idea")
         let field = app.textFields["captureText"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
@@ -181,12 +200,9 @@ import XCTest
         let send = app.buttons["captureSend"]
         XCTAssertTrue(send.isHittable)
         send.tap()
-        XCTAssertTrue(app.buttons["openSavedCapture"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["openSavedCapture"].isHittable)
-        settledSnapshot("Saved")
-        app.staticTexts["Capture"].firstMatch.tap()
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 6))
-        settledSnapshot("Capture")
+        openInbox()
+        settledSnapshot("Inbox")
 
         app.terminate()
         app.launchEnvironment["COMMAND_UI_STORE"] = UUID().uuidString
@@ -346,21 +362,10 @@ import XCTest
     }
 
     func testCapturePersistsAcrossRelaunch() {
-        app.tabBars.buttons["Capture"].tap()
-        let field = app.textFields["captureText"]
-        XCTAssertTrue(field.waitForExistence(timeout: 8))
-        field.tap()
-        snapshot("Capture ready")
-        field.typeText("Hold the retreat idea")
-        app.buttons["captureSend"].tap()
-        XCTAssertTrue(app.staticTexts["Hold the retreat idea"].waitForExistence(timeout: 5))
-        let open = app.buttons["openSavedCapture"]
-        XCTAssertTrue(open.waitForExistence(timeout: 5))
-        XCTAssertTrue(open.isHittable)
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        snapshot("Capture saved")
+        saveDraft("Hold the retreat idea")
+        XCTAssertTrue(app.buttons["Today"].firstMatch.isSelected)
         relaunch()
-        app.tabBars.buttons["Capture"].tap()
+        openInbox()
         XCTAssertTrue(app.buttons["captureRow Hold the retreat idea"].waitForExistence(timeout: 8))
     }
 
@@ -397,10 +402,9 @@ import XCTest
         XCTAssertEqual(project.value as? String, "Prepare a portfolio")
         app.buttons["Cancel"].tap()
         XCTAssertTrue(app.buttons["Create a project"].waitForExistence(timeout: 10))
-        tabs["Capture"].tap()
-        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Weekend packing list")).firstMatch.tap()
-        XCTAssertEqual(app.textFields["captureText"].value as? String, "Weekend packing list")
-        app.staticTexts["Capture"].firstMatch.tap()
+        chooseCreate("Note")
+        XCTAssertTrue(app.textFields["captureText"].waitForExistence(timeout: 10))
+        app.buttons["Cancel"].tap()
         tabs["Review"].tap()
         app.buttons["reviewPlan"].tap()
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Use this time")).firstMatch.tap()
@@ -570,7 +574,7 @@ import XCTest
         XCTAssertTrue(app.buttons["newProject"].waitForExistence(timeout: 5))
         app.tabBars.buttons["Today"].tap()
         XCTAssertTrue(app.buttons["planMyDay"].waitForExistence(timeout: 5))
-        app.tabBars.buttons["Capture"].tap()
+        chooseCreate("Idea")
         XCTAssertTrue(app.textFields["captureText"].waitForExistence(timeout: 5))
     }
 
@@ -740,38 +744,27 @@ import XCTest
         XCTAssertEqual(saved.value as? String, "1")
     }
 
-    func testCaptureKeyboardDismissesWhenTappingAway() {
-        app.tabBars.buttons["Capture"].tap()
-        let field = app.textFields["captureText"]
-        XCTAssertTrue(field.waitForExistence(timeout: 8))
-        app.buttons["Add"].tap()
-        XCTAssertTrue(app.buttons["Note"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.buttons["Workout"].exists)
-        XCTAssertFalse(app.buttons["Sermon idea"].exists)
-        XCTAssertTrue(app.buttons["Reminder"].exists)
-        XCTAssertTrue(app.buttons["Detailed task"].exists)
-        XCTAssertTrue(app.staticTexts["What's on your mind?"].exists)
-        app.collectionViews.buttons["Note"].tap()
-        field.tap()
-        field.typeText("Hold this")
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
-        app.staticTexts["Capture"].firstMatch.tap()
-        let keyboard = app.keyboards.firstMatch
-        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == FALSE"), object: keyboard)
-        wait(for: [gone], timeout: 3)
+    func testCreateMenuAndCancel() {
+        let add = app.buttons["Create"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 45))
+        add.tap()
+        for kind in ["Task","Reminder","Note","Idea","Project","Workout"] {
+            XCTAssertTrue(app.buttons["create" + kind].waitForExistence(timeout: 6))
+        }
+        app.buttons["createNote"].tap()
+        XCTAssertTrue(app.textFields["captureText"].waitForExistence(timeout: 10))
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Today"].firstMatch.isSelected)
     }
 
     func testCaptureConvertsToTaskAndPersists() {
-        app.tabBars.buttons["Capture"].tap()
-        let field = app.textFields["captureText"]
-        XCTAssertTrue(field.waitForExistence(timeout: 8))
-        field.tap()
-        field.typeText("Call the printer")
-        app.buttons["captureSend"].tap()
-        app.buttons["openSavedCapture"].tap()
-        app.buttons["Convert to task"].tap()
-        relaunch()
-        XCTAssertTrue(app.buttons["openTask Call the printer"].waitForExistence(timeout: 8))
+        saveDraft("Call the printer")
+        openInbox()
+        app.buttons["captureRow Call the printer"].tap()
+        app.buttons["Make task"].tap()
+        app.buttons["save"].tap()
+        assertSingleCapturedTask("Call the printer")
     }
 
     private func assertSingleCapturedTask(_ query: String) {
@@ -789,26 +782,18 @@ import XCTest
     }
 
     func testDatedReminderConvertsToOneTask() {
-        app.tabBars.buttons["Capture"].tap()
-        app.buttons["quickStart reminder"].tap()
-        app.textFields["captureText"].typeText("Curlew")
-        app.buttons["captureSend"].tap()
-        app.buttons["openSavedCapture"].tap()
+        saveDraft("Curlew", kind: "Reminder")
+        openInbox()
+        app.buttons["captureRow Curlew"].tap()
+        app.buttons["Move"].tap()
         app.buttons["Convert to task"].tap()
         assertSingleCapturedTask("Curlew")
     }
 
     func testDatedCaptureMakeTaskAfterRelaunch() {
-        app.tabBars.buttons["Capture"].tap()
-        app.buttons["Date"].tap()
-        app.buttons["Done"].tap()
-        let field = app.textFields["captureText"]
-        field.tap()
-        field.typeText("Send estimate")
-        app.buttons["captureSend"].tap()
-        XCTAssertTrue(app.buttons["openSavedCapture"].waitForExistence(timeout: 8))
+        saveDraft("Send estimate", kind: "Reminder")
         relaunch()
-        app.tabBars.buttons["Capture"].tap()
+        openInbox()
         let row = app.buttons["captureRow Send estimate"]
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         if !row.isHittable { app.swipeUp() }
@@ -1242,5 +1227,40 @@ extension CommandUITests {
         point.press(forDuration: 0.1, thenDragTo: point.withOffset(CGVector(dx: 0, dy: -200)))
         snapshot("Training scrolled")
         XCTAssertTrue(app.buttons["Workout calendar"].waitForExistence(timeout: 8))
+    }
+}
+
+extension CommandUITests {
+    func testCreateRoutesFromWorkspace() {
+        let workspace = app.tabBars.buttons["Workspace"]
+        XCTAssertTrue(workspace.waitForExistence(timeout: 45))
+        workspace.tap()
+        for (kind, title) in [("Task", "New task"), ("Project", "New project"),
+                              ("Reminder", "New reminder"), ("Workout", "Log past workout")] {
+            chooseCreate(kind)
+            let bar = app.navigationBars[title]
+            XCTAssertTrue(bar.waitForExistence(timeout: 12))
+            app.buttons["Cancel"].firstMatch.tap()
+            XCTAssertTrue(bar.waitForNonExistence(timeout: 10))
+            XCTAssertTrue(workspace.isSelected)
+        }
+    }
+}
+
+extension CommandUITests {
+    func testCreateKeepsCurrentDestination() {
+        let add = app.buttons["Create"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 45))
+        for name in ["Today", "Workspace", "Plan", "Review", "Today"] {
+            let tab = app.buttons[name].firstMatch
+            if !tab.isSelected { tab.tap() }
+            XCTAssertTrue(tab.wait(for: \.isSelected, toEqual: true, timeout: 8))
+            add.tap()
+            let close = app.buttons["Close"].firstMatch
+            XCTAssertTrue(close.waitForExistence(timeout: 6))
+            close.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 6))
+            XCTAssertTrue(tab.isSelected)
+        }
     }
 }

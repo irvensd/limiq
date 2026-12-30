@@ -168,7 +168,7 @@ struct TodayView: View {
                 if quickStart && !personalized {
                     heading("Shortcuts")
                     shortcut("Start a focus timer", "timer", "todayFocus") { workspace.editor = .focus() }
-                    shortcut("Capture an idea", "square.and.pencil", "todayCapture") { tab = 2 }
+                    shortcut("Capture an idea", "square.and.pencil", "todayCapture") { workspace.editor = .create(.idea) }
                 }
             } else if !agenda.isEmpty {
                 HStack {
@@ -1317,7 +1317,7 @@ private extension TodayView {
     func take(_ step: FirstStep) {
         switch step {
         case .task: workspace.editor = .task()
-        case .capture: tab = 2
+        case .capture: workspace.editor = .create(.idea)
         case .project: workspace.editor = .project()
         case .block: workspace.editor = .block(day: data.now)
         case .complete:
